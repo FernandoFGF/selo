@@ -31,7 +31,7 @@
       `1065ae1`): README, PLAN, ARCHITECTURE, MIGRATION, ROADMAP, THREAT_MODEL, AGENTS,
       ADR-0001..0004, spec/rfcs índice.
 - [ ] **Fase 0 — Fundaciones** (en curso).
-- [ ] **Spike Blood** (en curso: S1–S2 hechas; siguiente S3; timebox de 5 sesiones).
+- [ ] **Spike Blood** (en curso: S1–S3 hechas; siguiente S4; timebox de 5 sesiones).
       Notas: [`spikes/blood/NOTAS.md`](../spikes/blood/NOTAS.md).
 
 **Entorno de tu Mac:**
@@ -92,15 +92,15 @@ El núcleo criptográfico no se toca durante el spike.
     (200 seeds en verde).
   - *Hecho cuando:* el proyecto compila, pasa los tests y ejecuta el CLI. ✅
 
-- [ ] **S3 — Cobertura para SELO.** ← siguiente
-  - Inventario de `std`/paquetes relevantes: CBOR (¿dCBOR?, canonicalización), cripto
-    (Ed25519, X25519, XChaCha20-Poly1305, HKDF-SHA512, HPKE), HTTP/JSON, SQL/Postgres,
-    TLS, CLI, empaquetado.
-  - Probar al menos dos piezas reales (p. ej. `cbor` y `crypto` o `sql`), anotando qué
-    hay, qué falta y qué está sin auditar.
-  - *Hecho cuando:* tabla de cobertura en `NOTAS.md` con fuentes y comandos usados.
+- [x] **S3 — Cobertura para SELO.** (2026-12-28)
+  - [x] Inventario de `std`/paquetes en `NOTAS.md` (tabla con fuentes): CBOR/CDE (no
+    dCBOR), cripto, HTTP/1.1/2, TLS 1.3, SQL/Postgres, CLI, empaquetado y UI.
+  - [x] `coverage-lab/` con 11 tests en verde: vectores RFC de Ed25519, X25519,
+    ChaCha20-Poly1305, Argon2id, HKDF-SHA512, SHA-2 y CBOR determinista; documentado lo
+    que falta (HPKE, XChaCha20-Poly1305, BIP39, dCBOR) y lo no auditado.
+  - *Hecho cuando:* tabla de cobertura en `NOTAS.md` con fuentes y comandos usados. ✅
 
-- [ ] **S4 — UI nativa y WASM.**
+- [ ] **S4 — UI nativa y WASM.** ← siguiente
   - Intentar compilar/ejecutar un ejemplo mínimo de `pkg/ui` (macOS) y, si es viable,
     compilar a WASM; medir requisitos y esfuerzo.
   - Comparar con la propuesta Tauri 2 + React para la app de SELO.
@@ -154,4 +154,5 @@ El núcleo criptográfico no se toca durante el spike.
 | --- | --- | --- | --- |
 | 2026-12-28 | S0 | Plan de trabajo creado y publicado; siguiente: S1 (instalar Blood) | `b7d0d89` |
 | 2026-12-28 | S1 | Blood 0.0.25 instalado en `~/.blood` y verificado; notas en `spikes/blood/NOTAS.md`; siguiente: S2 (primer proyecto) | `6584d1c` |
-| 2026-12-28 | S2 | Mini-CLI `selo-lab` creado en `spikes/blood/selo-lab/` (JSON, subcomandos, 9 tests, propiedad); siguiente: S3 (cobertura) | — |
+| 2026-12-28 | S2 | Mini-CLI `selo-lab` creado en `spikes/blood/selo-lab/` (JSON, subcomandos, 9 tests, propiedad); siguiente: S3 (cobertura) | `01c8323` |
+| 2026-12-28 | S3 | Inventario de cobertura y `coverage-lab` (CBOR CDE + vectores cripto RFC; 11 tests); faltan HPKE/XChaCha20/BIP39/dCBOR; siguiente: S4 (UI/WASM) | — |

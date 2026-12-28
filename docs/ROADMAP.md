@@ -31,8 +31,10 @@ Blood.
       - RFC-0003 Sobre, HPKE y adjuntos.
       - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión).
 - [ ] **Spike Blood (timebox 1 semana, en curso):** toolchain instalada (✅ S1), mini-CLI
-      `selo-lab` con modelo de alias/permisos (✅ S2), evaluar plataformas/cripto/paquetes
-      (S3–S4); anexo con resultados al ADR-0002. Seguimiento por sesiones en
+      `selo-lab` con modelo de alias/permisos (✅ S2), inventario de cobertura con
+      `coverage-lab` —CBOR CDE y vectores cripto; faltan HPKE, XChaCha20-Poly1305, BIP39 y
+      dCBOR, y la cripto/TLS no está auditada— (✅ S3); falta UI/WASM (S4) y el anexo con
+      resultados al ADR-0002 (S5). Seguimiento por sesiones en
       [`WORKPLAN.md`](./WORKPLAN.md) y notas en `spikes/blood/NOTAS.md`.
 - [ ] `infra/docker-compose.yml` (Postgres + MinIO) y `rust-toolchain.toml`.
 

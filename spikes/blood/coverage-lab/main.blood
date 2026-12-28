@@ -40,14 +40,6 @@ priv fn hex12(s: str) -> [u8; 12] fails { std.Malformed } {
     out
 }
 
-priv fn hex10(s: str) -> [u8; 10] fails { std.Malformed } {
-    let v = std.enc.hex_decode_vec(s)?
-    let out: [u8; 10] = [0u8; 10]
-    for i in 0u64..10u64 {
-        out[i] = v[i]
-    }
-    out
-}
 
 // ---------------------------------------------------------------------------
 // CBOR: RFC 8949 Section 4.2 Core Deterministic Encoding (Blood `cbor` package)
@@ -216,8 +208,12 @@ test "HKDF-SHA512 extract/expand matches a Python hashlib reference vector" {
     // Same RFC 5869-style input as std's own SHA-512 test; expected values were
     // cross-checked with Python hashlib/hmac.
     let ikm = Vec.filled(22u64, 0x0bu8)
-    let salt = hex_bytes("000102030405060708090a0b")?
+    let salt = hex_bytes("000102030405060708090a0b0c")?
     let info = hex_bytes("f0f1f2f3f4f5f6f7f8f9")?
+    assert ikm.len() == 22u64 && salt.len() == 13u64 && info.len() == 10u64
+    assert std.enc.hex_str(ikm.view_of()) == "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+    assert std.enc.hex_str(salt.view_of()) == "000102030405060708090a0b0c"
+    assert std.enc.hex_str(info.view_of()) == "f0f1f2f3f4f5f6f7f8f9"
     let prk = std.crypto.hkdf_sha512_extract(salt.view_of(), ikm.view_of())
     assert std.enc.hex_str(prk) ==
         "665799823737ded04a88e47e54a5890bb2c3d247c7a4254a8e61350723590a26c36238127d8661b88cf80ef802d57e2f7cebcf1e00e083848be19929c61b4237"
