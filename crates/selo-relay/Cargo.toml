@@ -8,3 +8,21 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "selod"
+path = "src/main.rs"
+
+# axum/tokio for the HTTP server; serde_json for JSON responses;
+# selo-core for all signed objects and crypto. Persistence (Postgres via
+# sqlx, S3 blobs) arrives in the next Phase 3 slice — this skeleton keeps
+# state in memory behind the same handlers.
+[dependencies]
+selo-core = { path = "../selo-core" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+serde_json = "1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+ed25519-dalek = "3"

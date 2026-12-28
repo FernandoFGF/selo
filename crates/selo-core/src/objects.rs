@@ -411,6 +411,258 @@ impl Revocation {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Wire parsing (strict schemas, same style as envelope/grant parsers)
+// ---------------------------------------------------------------------------
+
+type MapEntries = Vec<(Value, Value)>;
+
+fn as_map(value: &Value) -> Result<&MapEntries> {
+    match value {
+        Value::Map(entries) => Ok(entries),
+        _ => Err(CoreError::InvalidEnvelope),
+    }
+}
+
+fn as_array(value: &Value) -> Result<&Vec<Value>> {
+    match value {
+        Value::Array(items) => Ok(items),
+        _ => Err(CoreError::InvalidEnvelope),
+    }
+}
+
+fn as_text(value: &Value) -> Result<String> {
+    match value {
+        Value::Text(s) => Ok(s.clone()),
+        _ => Err(CoreError::InvalidEnvelope),
+    }
+}
+
+fn as_bytes(value: &Value) -> Result<Vec<u8>> {
+    match value {
+        Value::Bytes(b) => Ok(b.clone()),
+        _ => Err(CoreError::InvalidEnvelope),
+    }
+}
+
+fn as_u64(value: &Value) -> Result<u64> {
+    match value {
+        Value::Unsigned(v) => Ok(*v),
+        _ => Err(CoreError::InvalidEnvelope),
+    }
+}
+
+fn as_fixed<const N: usize>(value: &Value) -> Result<[u8; N]> {
+    as_bytes(value)?
+        .try_into()
+        .map_err(|_| CoreError::InvalidEnvelope)
+}
+
+fn map_get<'a>(entries: &'a MapEntries, key: &str) -> Result<&'a Value> {
+    entries
+        .iter()
+        .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+        .map(|(_, v)| v)
+        .ok_or(CoreError::InvalidEnvelope)
+}
+
+fn map_get_opt<'a>(entries: &'a MapEntries, key: &str) -> Option<&'a Value> {
+    entries
+        .iter()
+        .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+        .map(|(_, v)| v)
+}
+
+fn check_keys(entries: &MapEntries, allowed: &[&str]) -> Result<()> {
+    for (key, _) in entries {
+        match key {
+            Value::Text(k) if allowed.contains(&k.as_str()) => {}
+            _ => return Err(CoreError::InvalidEnvelope),
+        }
+    }
+    Ok(())
+}
+
+impl DeviceCert {
+    /// Full canonical dCBOR encoding including the signature.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        encode(&Value::Map(self.entries(true)))
+    }
+
+    /// Parses a certificate from canonical dCBOR bytes (strict).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = crate::dcbor::decode_strict(bytes)?;
+        let entries = as_map(&value)?;
+        check_keys(
+            entries,
+            &[
+                "v",
+                "identity_id",
+                "device_id",
+                "sign_pub",
+                "enc_pub",
+                "label",
+                "created_at",
+                "not_after",
+                "signature",
+            ],
+        )?;
+        if as_text(map_get(entries, "v")?)? != "selo/device-cert/v1" {
+            return Err(CoreError::InvalidEnvelope);
+        }
+        Ok(Self {
+            identity_id: as_fixed(map_get(entries, "identity_id")?)?,
+            device_id: as_fixed(map_get(entries, "device_id")?)?,
+            sign_pub: as_fixed(map_get(entries, "sign_pub")?)?,
+            enc_pub: as_fixed(map_get(entries, "enc_pub")?)?,
+            label: as_text(map_get(entries, "label")?)?,
+            created_at: as_u64(map_get(entries, "created_at")?)?,
+            not_after: match map_get_opt(entries, "not_after") {
+                Some(v) => Some(as_u64(v)?),
+                None => None,
+            },
+            signature: as_fixed(map_get(entries, "signature")?)?,
+        })
+    }
+}
+
+impl AliasPolicy {
+    /// Full canonical dCBOR encoding including the signature.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        encode(&Value::Map(self.entries(true)))
+    }
+
+    /// Parses a policy from canonical dCBOR bytes (strict).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = crate::dcbor::decode_strict(bytes)?;
+        let entries = as_map(&value)?;
+        check_keys(
+            entries,
+            &[
+                "v",
+                "alias_id",
+                "sign_pub",
+                "domain",
+                "relay_url",
+                "policy_serial",
+                "state",
+                "devices",
+                "accepted_categories",
+                "admission",
+                "limits",
+                "updated_at",
+                "signature",
+            ],
+        )?;
+        if as_text(map_get(entries, "v")?)? != "selo/policy/v1" {
+            return Err(CoreError::InvalidEnvelope);
+        }
+        let mut devices = Vec::new();
+        for item in as_array(map_get(entries, "devices")?)? {
+            let d = as_map(item)?;
+            check_keys(d, &["device_id", "sign_pub", "enc_pub"])?;
+            devices.push(PolicyDevice {
+                device_id: as_fixed(map_get(d, "device_id")?)?,
+                sign_pub: as_fixed(map_get(d, "sign_pub")?)?,
+                enc_pub: as_fixed(map_get(d, "enc_pub")?)?,
+            });
+        }
+        let mut categories = Vec::new();
+        for item in as_array(map_get(entries, "accepted_categories")?)? {
+            categories.push(Category::from_wire_str(&as_text(item)?)?);
+        }
+        let adm = as_map(map_get(entries, "admission")?)?;
+        let admission = match as_text(map_get(adm, "mode")?)?.as_str() {
+            "grants_only" => {
+                check_keys(adm, &["mode"])?;
+                Admission::GrantsOnly
+            }
+            "contact_requests" => {
+                check_keys(adm, &["mode", "pow_difficulty"])?;
+                Admission::ContactRequests {
+                    pow_difficulty: as_u64(map_get(adm, "pow_difficulty")?)?,
+                }
+            }
+            "extension" => {
+                check_keys(adm, &["mode", "extension_id", "params"])?;
+                Admission::Extension {
+                    extension_id: as_text(map_get(adm, "extension_id")?)?,
+                    params: as_bytes(map_get(adm, "params")?)?,
+                }
+            }
+            _ => return Err(CoreError::InvalidEnvelope),
+        };
+        let limits = as_map(map_get(entries, "limits")?)?;
+        check_keys(
+            limits,
+            &[
+                "max_message_bytes",
+                "max_attachment_bytes",
+                "contact_request_max_bytes",
+            ],
+        )?;
+        Ok(Self {
+            alias_id: as_fixed(map_get(entries, "alias_id")?)?,
+            sign_pub: as_fixed(map_get(entries, "sign_pub")?)?,
+            domain: as_text(map_get(entries, "domain")?)?,
+            relay_url: as_text(map_get(entries, "relay_url")?)?,
+            policy_serial: as_u64(map_get(entries, "policy_serial")?)?,
+            state: match as_text(map_get(entries, "state")?)?.as_str() {
+                "active" => PolicyState::Active,
+                "disabled" => PolicyState::Disabled,
+                _ => return Err(CoreError::InvalidEnvelope),
+            },
+            devices,
+            accepted_categories: categories,
+            admission,
+            limits: PolicyLimits {
+                max_message_bytes: as_u64(map_get(limits, "max_message_bytes")?)?,
+                max_attachment_bytes: as_u64(map_get(limits, "max_attachment_bytes")?)?,
+                contact_request_max_bytes: as_u64(map_get(limits, "contact_request_max_bytes")?)?,
+            },
+            updated_at: as_u64(map_get(entries, "updated_at")?)?,
+            signature: as_fixed(map_get(entries, "signature")?)?,
+        })
+    }
+}
+
+impl Revocation {
+    /// Full canonical dCBOR encoding including the signature.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        encode(&Value::Map(self.entries(true)))
+    }
+
+    /// Parses a revocation from canonical dCBOR bytes (strict).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = crate::dcbor::decode_strict(bytes)?;
+        let entries = as_map(&value)?;
+        check_keys(
+            entries,
+            &[
+                "v",
+                "alias_id",
+                "grant_id",
+                "revoked_at",
+                "reason",
+                "signature",
+            ],
+        )?;
+        if as_text(map_get(entries, "v")?)? != "selo/revocation/v1" {
+            return Err(CoreError::InvalidEnvelope);
+        }
+        Ok(Self {
+            alias_id: as_fixed(map_get(entries, "alias_id")?)?,
+            grant_id: as_fixed(map_get(entries, "grant_id")?)?,
+            revoked_at: as_u64(map_get(entries, "revoked_at")?)?,
+            reason: match map_get_opt(entries, "reason") {
+                Some(v) => Some(as_text(v)?),
+                None => None,
+            },
+            signature: as_fixed(map_get(entries, "signature")?)?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +685,19 @@ mod tests {
         .unwrap();
         cert.verify(&root.verifying_key().to_bytes()).unwrap();
         assert!(cert.verify(&[0u8; 32]).is_err());
+        assert_eq!(
+            DeviceCert::from_bytes(&cert.to_bytes().unwrap()).unwrap(),
+            cert
+        );
+
+        let revocation = Revocation::signed(&device, [2u8; 16], [4u8; 32], 200, None).unwrap();
+        revocation
+            .verify(&device.verifying_key().to_bytes())
+            .unwrap();
+        assert_eq!(
+            Revocation::from_bytes(&revocation.to_bytes().unwrap()).unwrap(),
+            revocation
+        );
 
         let policy = AliasPolicy::signed(
             &device,
@@ -457,5 +722,9 @@ mod tests {
         )
         .unwrap();
         policy.verify().unwrap();
+        assert_eq!(
+            AliasPolicy::from_bytes(&policy.to_bytes().unwrap()).unwrap(),
+            policy
+        );
     }
 }

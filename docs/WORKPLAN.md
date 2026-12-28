@@ -251,6 +251,20 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* parsers endurecidos con property/fuzz y demo local entre dos
     identidades funciona. ✅ **Fase 2 cerrada** (criterio de salida cumplido).
 
+- [x] **S19 — Fase 3 (rodaja 1): `selod` esqueleto + compose.** (2026-12-29)
+  - [x] Parseo wire en `selo-core` para `DeviceCert`/`AliasPolicy`/`Revocation`
+    (`to_bytes`/`from_bytes` estrictos) y `Category::from_wire_str`.
+  - [x] `infra/docker-compose.yml` (Postgres 17 + MinIO, healthchecks; sintaxis
+    validada — Docker no está instalado en este Mac, queda para validarlo contigo).
+  - [x] Binario `selod` (axum/tokio, estado en memoria): `GET /.well-known/selo`,
+    `GET /healthz`, `POST /v1/aliases`, `GET|POST /v1/aliases/{id}/policy` (serial
+    monótono), `POST /grants` y `/revocations` (verificación de firma del objeto,
+    idempotencia) y `GET /usage`. Sin autenticación RFC 9421 todavía (siguiente rodaja).
+  - [x] Tests de integración HTTP (oneshot): descubrimiento, ciclo de vida de alias/
+    política con conflicto de serial, grant+revocación+usage; smoke test real con
+    `curl` contra el servidor en `127.0.0.1:18099`.
+  - *Hecho cuando:* `selod` compila, pasa tests de API y responde en local. ✅
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -290,4 +304,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S15 | Fase 2 rodaja 1: vectores RFC-0001/0002 + `selo-core` (derivación de alias, dCBOR estricto, `Grant` firmado); 9 tests y deny/audit en verde; siguiente: `DeviceCert`/`AliasPolicy`/`Revocation` + Envelope | `2c624cb` |
 | 2026-12-29 | S16 | Fase 2 rodaja 2: `DeviceCert`/`AliasPolicy`/`Revocation` y Envelope HPKE con vectores RFC-0003 (Python↔Rust); 14 tests y deny/audit en verde; siguiente: BIP39, DNS `_selo`, respaldo Argon2id | `c5f00cb` |
 | 2026-12-29 | S17 | Fase 2 rodaja 3: BIP39, atestación `_selo`, respaldo Argon2id `SELOBAK1` y vectores RFC-0004 (RFC 9421 + PoW); 23 tests y deny/audit en verde; siguiente: property/fuzz + CLI `selo-dev` | `7288f3e` |
-| 2026-12-29 | S18 | Fase 2 cierre: proptest + 4 fuzz targets (1.000 runs c/u sin crashes) + CLI `selo-dev` con demo A→B completa; siguiente: Fase 3 (relay MVP `selod`) | — |
+| 2026-12-29 | S18 | Fase 2 cierre: proptest + 4 fuzz targets (1.000 runs c/u sin crashes) + CLI `selo-dev` con demo A→B completa; siguiente: Fase 3 (relay MVP `selod`) | `06ccdf8` |
+| 2026-12-29 | S19 | Fase 3 rodaja 1: `selod` (axum) con descubrimiento/política/grants/revocaciones/usage en memoria + `docker-compose.yml` (Postgres/MinIO, sin validar con Docker: no instalado); siguiente: persistencia Postgres + auth RFC 9421 | — |

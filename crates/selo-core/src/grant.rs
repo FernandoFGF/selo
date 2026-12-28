@@ -26,6 +26,16 @@ pub enum Category {
 }
 
 impl Category {
+    /// Parses the canonical text form.
+    pub fn from_wire_str(s: &str) -> Result<Self> {
+        match s {
+            "personal" => Ok(Self::Personal),
+            "documents" => Ok(Self::Documents),
+            "commercial" => Ok(Self::Commercial),
+            _ => Err(CoreError::InvalidEnvelope),
+        }
+    }
+
     /// Canonical text form.
     pub fn as_str(&self) -> &'static str {
         match self {

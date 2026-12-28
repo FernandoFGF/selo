@@ -37,7 +37,8 @@ Blood.
       **Rust + Tauri 2**. Notas en `spikes/blood/NOTAS.md`, seguimiento en
       [`WORKPLAN.md`](./WORKPLAN.md).
 - [x] `rust-toolchain.toml` (1.101.0) y workspace Rust con CI base (S8, 2026-12-28).
-- [ ] `infra/docker-compose.yml` (Postgres + MinIO).
+- [x] `infra/docker-compose.yml` (Postgres + MinIO) (S19; pendiente validar con Docker
+      instalado).
 
 **Criterio de salida:** CI verde con workspace vacío; spec v0.1 revisable; anexo del spike
 Blood escrito; decisiones abiertas de §12 de PLAN.md respondidas o registradas.
@@ -113,19 +114,21 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
       `challenges`, `messages`, `blobs`.
 - [ ] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
       temporal, claves de alias y `grantee`.
-- [ ] `POST /v1/aliases` (provisión con código de invitación/límite), `POST/GET policy`,
-      `GET /.well-known/selo`.
+- [x] `POST /v1/aliases`, `POST/GET policy`, `GET /.well-known/selo` (S19, en memoria;
+      invitación/límite y autenticación RFC 9421 en la siguiente rodaja).
 - [ ] `POST /v1/messages`: validaciones (tamaño → firma → permiso → revocación → categoría
       → cuota → idempotencia), clasificación por categoría, errores tipados.
 - [ ] Admisión `contact_requests`: `POST /admission/challenge` (PoW) + verificación;
       `grants_only`; tamaño máximo de solicitud.
-- [ ] Contador de cuota atómico por permiso y periodo; `GET /usage`.
+- [ ] Contador de cuota atómico por permiso y periodo; `GET /usage` (`GET /usage`
+      básico ✅ S19 con cupo restante inicial; contadores atómicos con mensajes, siguiente).
 - [ ] `GET /inbox` paginado + `GET /events` (long-poll/SSE).
-- [ ] `POST /grants`, `POST /revocations` (idempotentes, firmados); efecto inmediato.
+- [x] `POST /grants`, `POST /revocations` (idempotentes, firmados) (S19; efecto
+      inmediato al entregar mensajes llega con `POST /messages`).
 - [ ] Blobs: `POST/GET /v1/blobs`, URL opacas, TTL, cuotas, límites.
 - [ ] Retención y borrado (entrega confirmada o TTL); `janitor`.
 - [ ] Rate limiting por IP/clave/alias, límites de cuerpo, timeouts, protección DoS básica.
-- [ ] Logs estructurados sin contenido ni asunto; `/healthz`; métricas Prometheus.
+- [ ] Logs estructurados sin contenido ni asunto; `/healthz` (✅ S19); métricas Prometheus.
 - [ ] Configuración TOML + entorno; imagen Docker; `docker compose` de demo.
 - [ ] Tests de integración con Postgres real: flujo feliz, permiso caducado/revocado, cuota
       agotada, categoría incorrecta, replay, PoW inválido/caducado, cuerpo enorme, firma
