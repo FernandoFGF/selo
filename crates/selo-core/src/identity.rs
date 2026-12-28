@@ -78,6 +78,12 @@ pub fn derive_alias(root_seed: &[u8; 64], alias_id: &[u8; 16]) -> DerivedAlias {
     }
 }
 
+/// X25519 public key for an agreement seed (device keys in RFC-0001).
+pub fn agreement_public(agree_seed: &[u8; 32]) -> [u8; 32] {
+    let secret = StaticSecret::from(*agree_seed);
+    X25519PublicKey::from(&secret).to_bytes()
+}
+
 /// Builds an alias signing key from derived seed material.
 pub fn alias_signing_key(derived: &DerivedAlias) -> SigningKey {
     SigningKey::from_bytes(&derived.sign_seed)

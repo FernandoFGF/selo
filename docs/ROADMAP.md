@@ -93,9 +93,10 @@ revocar" con datos de ejemplo sin explicación previa.
       firma, apertura; `ContactRequest` como `kind` (S16; admisión PoW en Fase 3).
 - [x] Respaldo cifrado (Argon2id + XChaCha20-Poly1305) (S17, formato `SELOBAK1` con
       topes de parámetros; la derivación de claves del almacén local va en `selo-client`).
-- [ ] Property tests (`proptest`) y fuzz targets (`cargo-fuzz`) de todos los parsers.
-- [ ] CLI `selo-dev`: `identity new/restore`, `alias new`, `grant issue/verify`,
-      `envelope seal/open` (offline).
+- [x] Property tests (`proptest`) y fuzz targets (`cargo-fuzz`) de los parsers
+      (dCBOR, base32, atestación, envelope) (S18).
+- [x] CLI `selo-dev`: `identity new/restore`, `alias new`, `grant issue/verify`,
+      `envelope seal/open` (offline) (S18).
 - [x] Vectores de prueba congelados en `tests/vectors/`. (RFC-0001..0004 ✅ S15–S17.)
 
 **Criterio de salida:** demo local con dos identidades (A emite permiso, B firma y cifra, A

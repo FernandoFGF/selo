@@ -48,8 +48,8 @@ pub use envelope::{
 pub use error::{CoreError, Result};
 pub use grant::{Category, Delegation, Grant, GrantConstraints, Grantee};
 pub use identity::{
-    DerivedAlias, alias_signing_key, derive_alias, identity_id, root_public_key, root_signing_key,
-    verifying_key,
+    DerivedAlias, agreement_public, alias_signing_key, derive_alias, identity_id, root_public_key,
+    root_signing_key, verifying_key,
 };
 pub use objects::{
     Admission, AliasPolicy, DeviceCert, PolicyDevice, PolicyLimits, PolicyState, Revocation,

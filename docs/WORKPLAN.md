@@ -237,6 +237,20 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* BIP39/atestación/respaldo/RFC-0004 verificados contra vectores. ✅
     Siguiente rodaja: property tests + fuzz de parsers y CLI `selo-dev` offline.
 
+- [x] **S18 — Fase 2 (cierre): property/fuzz + CLI `selo-dev`.** (2026-12-29)
+  - [x] `Grant::to_bytes/from_bytes` (wire completo y parseo estricto) para completar el CLI.
+  - [x] Property tests (`proptest` en `selo-core`): bytes arbitrarios nunca panican y todo
+    lo aceptado re-codifica idéntico; base32 canónico; round-trips de valores hoja.
+  - [x] Fuzz targets (`fuzz/`, `cargo-fuzz` + nightly instalado vía espejo local por el
+    TLS del proxy): `dcbor_decode`, `base32_decode`, `attestation_parse`,
+    `envelope_from_bytes` — build ASAN y 1.000 ejecuciones por target sin crashes.
+  - [x] CLI `selo-dev` (`selo-cli`, clap): `identity new/restore`, `alias new`,
+    `grant issue/verify`, `envelope seal/open` (offline, passphrase por `SELO_PASSPHRASE`).
+    Demo extremo a extremo ejecutada: A crea identidad+alias y emite permiso a B,
+    B sella un sobre con adjunto, A lo abre verificando firma y hash del blob. ✅
+  - *Hecho cuando:* parsers endurecidos con property/fuzz y demo local entre dos
+    identidades funciona. ✅ **Fase 2 cerrada** (criterio de salida cumplido).
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -275,4 +289,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S14 | Prototipo visual navegable con datos simulados (onboarding, bandeja, lector, redacción, alias, permisos, cuarentena, ajustes); siguiente: Fase 2 (núcleo `selo-core` con vectores RFC-0001/0002) | `7c8b938` |
 | 2026-12-29 | S15 | Fase 2 rodaja 1: vectores RFC-0001/0002 + `selo-core` (derivación de alias, dCBOR estricto, `Grant` firmado); 9 tests y deny/audit en verde; siguiente: `DeviceCert`/`AliasPolicy`/`Revocation` + Envelope | `2c624cb` |
 | 2026-12-29 | S16 | Fase 2 rodaja 2: `DeviceCert`/`AliasPolicy`/`Revocation` y Envelope HPKE con vectores RFC-0003 (Python↔Rust); 14 tests y deny/audit en verde; siguiente: BIP39, DNS `_selo`, respaldo Argon2id | `c5f00cb` |
-| 2026-12-29 | S17 | Fase 2 rodaja 3: BIP39, atestación `_selo`, respaldo Argon2id `SELOBAK1` y vectores RFC-0004 (RFC 9421 + PoW); 23 tests y deny/audit en verde; siguiente: property/fuzz + CLI `selo-dev` | — |
+| 2026-12-29 | S17 | Fase 2 rodaja 3: BIP39, atestación `_selo`, respaldo Argon2id `SELOBAK1` y vectores RFC-0004 (RFC 9421 + PoW); 23 tests y deny/audit en verde; siguiente: property/fuzz + CLI `selo-dev` | `7288f3e` |
+| 2026-12-29 | S18 | Fase 2 cierre: proptest + 4 fuzz targets (1.000 runs c/u sin crashes) + CLI `selo-dev` con demo A→B completa; siguiente: Fase 3 (relay MVP `selod`) | — |

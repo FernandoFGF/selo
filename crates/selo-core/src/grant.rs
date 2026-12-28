@@ -248,4 +248,191 @@ impl Grant {
             .verify(&message, &signature)
             .map_err(|_| CoreError::InvalidSignature)
     }
+
+    /// Full canonical dCBOR encoding including the `signature` field.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        encode(&Value::Map(self.entries(true, true)))
+    }
+
+    /// Parses a grant from canonical dCBOR bytes (strict, RFC-0002).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = crate::dcbor::decode_strict(bytes)?;
+        Self::from_value(&value)
+    }
+
+    fn from_value(value: &Value) -> Result<Self> {
+        let entries = match value {
+            Value::Map(entries) => entries,
+            _ => return Err(CoreError::InvalidEnvelope),
+        };
+        let get = |key: &str| -> Result<&Value> {
+            entries
+                .iter()
+                .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+                .map(|(_, v)| v)
+                .ok_or(CoreError::InvalidEnvelope)
+        };
+        let get_opt = |key: &str| -> Option<&Value> {
+            entries
+                .iter()
+                .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+                .map(|(_, v)| v)
+        };
+        for (key, _) in entries {
+            match key {
+                Value::Text(k)
+                    if [
+                        "v",
+                        "grant_id",
+                        "alias_id",
+                        "domain",
+                        "issuer_pub",
+                        "grantee",
+                        "category",
+                        "constraints",
+                        "not_before",
+                        "not_after",
+                        "relay",
+                        "label",
+                        "signature",
+                    ]
+                    .contains(&k.as_str()) => {}
+                _ => return Err(CoreError::InvalidEnvelope),
+            }
+        }
+        let as_text = |v: &Value| -> Result<String> {
+            match v {
+                Value::Text(s) => Ok(s.clone()),
+                _ => Err(CoreError::InvalidEnvelope),
+            }
+        };
+        let as_bytes = |v: &Value| -> Result<Vec<u8>> {
+            match v {
+                Value::Bytes(b) => Ok(b.clone()),
+                _ => Err(CoreError::InvalidEnvelope),
+            }
+        };
+        let as_u64 = |v: &Value| -> Result<u64> {
+            match v {
+                Value::Unsigned(n) => Ok(*n),
+                _ => Err(CoreError::InvalidEnvelope),
+            }
+        };
+        let as_fixed = |v: &Value| -> Result<Vec<u8>> { as_bytes(v) };
+        if as_text(get("v")?)? != "selo/grant/v1" {
+            return Err(CoreError::InvalidEnvelope);
+        }
+        let fixed32 = |key: &str| -> Result<[u8; 32]> {
+            as_fixed(get(key)?)?
+                .try_into()
+                .map_err(|_| CoreError::InvalidEnvelope)
+        };
+        let grantee_entries = match get("grantee")? {
+            Value::Map(m) => m.clone(),
+            _ => return Err(CoreError::InvalidEnvelope),
+        };
+        let gget = |key: &str| -> Result<Value> {
+            grantee_entries
+                .iter()
+                .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+                .map(|(_, v)| v.clone())
+                .ok_or(CoreError::InvalidEnvelope)
+        };
+        let grantee = match as_text(&gget("kind")?)?.as_str() {
+            "key" => Grantee::Key {
+                pubkey: as_fixed(&gget("pub")?)?
+                    .try_into()
+                    .map_err(|_| CoreError::InvalidEnvelope)?,
+            },
+            "domain" => Grantee::Domain {
+                domain: as_text(&gget("domain")?)?,
+                key: as_fixed(&gget("key")?)?
+                    .try_into()
+                    .map_err(|_| CoreError::InvalidEnvelope)?,
+            },
+            "bridge" => Grantee::Bridge {
+                domain: as_text(&gget("domain")?)?,
+                key: as_fixed(&gget("key")?)?
+                    .try_into()
+                    .map_err(|_| CoreError::InvalidEnvelope)?,
+            },
+            _ => return Err(CoreError::InvalidEnvelope),
+        };
+        let category = match as_text(get("category")?)?.as_str() {
+            "personal" => Category::Personal,
+            "documents" => Category::Documents,
+            "commercial" => Category::Commercial,
+            _ => return Err(CoreError::InvalidEnvelope),
+        };
+        let constraints_entries = match get("constraints")? {
+            Value::Map(m) => m.clone(),
+            _ => return Err(CoreError::InvalidEnvelope),
+        };
+        let cget = |key: &str| -> Result<Value> {
+            constraints_entries
+                .iter()
+                .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+                .map(|(_, v)| v.clone())
+                .ok_or(CoreError::InvalidEnvelope)
+        };
+        let copt = |key: &str| -> Option<Value> {
+            constraints_entries
+                .iter()
+                .find(|(k, _)| matches!(k, Value::Text(k) if k == key))
+                .map(|(_, v)| v.clone())
+        };
+        let delegation = match copt("delegation") {
+            Some(Value::Map(dentries)) => {
+                let senders_value = dentries
+                    .iter()
+                    .find(|(k, _)| matches!(k, Value::Text(k) if k == "legacy_senders"))
+                    .map(|(_, v)| v.clone())
+                    .ok_or(CoreError::InvalidEnvelope)?;
+                match senders_value {
+                    Value::Array(items) => {
+                        let mut senders = Vec::with_capacity(items.len());
+                        for item in &items {
+                            senders.push(as_text(item)?);
+                        }
+                        Some(Delegation {
+                            legacy_senders: senders,
+                        })
+                    }
+                    _ => return Err(CoreError::InvalidEnvelope),
+                }
+            }
+            Some(_) => return Err(CoreError::InvalidEnvelope),
+            None => None,
+        };
+        Ok(Self {
+            grant_id: fixed32("grant_id")?,
+            alias_id: as_fixed(get("alias_id")?)?
+                .try_into()
+                .map_err(|_| CoreError::InvalidEnvelope)?,
+            domain: as_text(get("domain")?)?,
+            issuer_pub: fixed32("issuer_pub")?,
+            grantee,
+            category,
+            constraints: GrantConstraints {
+                max_messages: as_u64(&cget("max_messages")?)?,
+                period_days: as_u64(&cget("period_days")?)?,
+                rate_per_day: as_u64(&cget("rate_per_day")?)?,
+                max_message_bytes: match copt("max_message_bytes") {
+                    Some(v) => Some(as_u64(&v)?),
+                    None => None,
+                },
+                delegation,
+            },
+            not_before: as_u64(get("not_before")?)?,
+            not_after: as_u64(get("not_after")?)?,
+            relay: as_text(get("relay")?)?,
+            label: match get_opt("label") {
+                Some(v) => Some(as_text(v)?),
+                None => None,
+            },
+            signature: as_fixed(get("signature")?)?
+                .try_into()
+                .map_err(|_| CoreError::InvalidEnvelope)?,
+        })
+    }
 }

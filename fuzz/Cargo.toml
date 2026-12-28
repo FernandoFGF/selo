@@ -1,0 +1,32 @@
+# Fuzz targets for selo-core parsers. Standalone package (not a workspace
+# member): build/run with `cargo +nightly fuzz build|run` from this folder.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[package]
+name = "selo-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+selo-core = { path = "../crates/selo-core" }
+
+[[bin]]
+name = "dcbor_decode"
+path = "fuzz_targets/dcbor_decode.rs"
+
+[[bin]]
+name = "base32_decode"
+path = "fuzz_targets/base32_decode.rs"
+
+[[bin]]
+name = "attestation_parse"
+path = "fuzz_targets/attestation_parse.rs"
+
+[[bin]]
+name = "envelope_from_bytes"
+path = "fuzz_targets/envelope_from_bytes.rs"

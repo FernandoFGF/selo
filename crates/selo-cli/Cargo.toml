@@ -1,6 +1,6 @@
 [package]
 name = "selo-cli"
-description = "selo: command-line interface for SELO."
+description = "selo-dev: offline developer CLI for SELO core objects."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +8,17 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "selo-dev"
+path = "src/main.rs"
+
+# selo-core for all cryptography/objects; clap for argument parsing;
+# rand for OS entropy in this developer tool; serde_json for the local
+# identity-file and demo output formats. No network code anywhere.
+[dependencies]
+selo-core = { path = "../selo-core" }
+clap = { version = "4", features = ["derive"] }
+rand = "0.9"
+serde_json = "1"
+ed25519-dalek = "3"

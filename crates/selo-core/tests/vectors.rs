@@ -195,6 +195,10 @@ fn rfc0002_grant_sign_verify_and_vectors() {
         grant.signature
     );
     grant.verify().unwrap();
+    assert_eq!(
+        Grant::from_bytes(&grant.to_bytes().unwrap()).unwrap(),
+        grant
+    );
 
     // Tampering with any field after signing must fail verification
     // (via grant_id mismatch first, which is sufficient).
