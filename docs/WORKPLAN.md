@@ -173,8 +173,18 @@ El núcleo criptográfico no se toca durante el spike.
     referencia, ciclo de vida/TTL, tabla de errores tipados y vectores requeridos.
   - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
     **RFC-0001..0004 redactados** (queda el opcional RFC-0005 de postage, fuera de la app oficial).
-- [ ] **S13 — Arranque de Fase 1:** ← siguiente: scaffold Tauri 2 + React + Vite + TypeScript en
-      `apps/desktop`, CI de UI y primer build de prueba en macOS.
+- [x] **S13 — Arranque de Fase 1.** (2026-12-29)
+  - [x] Scaffold oficial `create-tauri-app` (react-ts, Tauri 2, pnpm) en `apps/desktop/`
+    como crate Rust propio (`[workspace]` vacío, fuera del workspace raíz); `pnpm install`
+    con lockfile; Vitest con test de humo en verde; `pnpm build` (tsc + Vite) en verde.
+  - [x] Job `ui` en `.github/workflows/ci.yml` (pnpm + Node desde `.nvmrc`,
+    `pnpm install --frozen-lockfile`, `pnpm test`, `pnpm build`).
+  - [x] Build nativo macOS: binario release compilado con Cargo (3,9 MB, 76 s) y
+    `SELO.app` montado y firmado ad-hoc. Limitación del entorno del agente: el bundler
+    oficial de Tauri y la apertura de ventana fallan en mi sandbox (FSEvents/WindowServer
+    no disponibles); la verificación visual/`pnpm tauri build` queda para tu terminal.
+  - *Hecho cuando:* scaffold compila, pasa tests y hay build de prueba. ✅ (con la
+    limitación de sandbox anotada arriba)
 - [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
       4 espacios, lector, redacción, alias, permisos, cuarentena, ajustes).
 
@@ -211,4 +221,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S9 | RFC-0001 (identidad, dispositivos y alias) redactado como borrador en `docs/spec/`; siguiente: S10 (RFC-0002, dCBOR/permisos) | `647ac28` |
 | 2026-12-28 | S10 | RFC-0002 (perfil dCBOR v1, `Grant`/`Revocation`, DNS `_selo`) redactado como borrador; siguiente: S11 (RFC-0003, sobre/HPKE) | `86c24f9` |
 | 2026-12-28 | S11 | RFC-0003 (sobre, HPKE por dispositivo, payload, blobs y procedencia legacy) redactado como borrador; siguiente: S12 (RFC-0004, API del relay) | `d319b2a` |
-| 2026-12-28 | S12 | RFC-0004 (API del relay, RFC 9421, PoW, extensión de admisión) redactado como borrador — **spec base completa (0001–0004)**; siguiente: S13 (scaffold Tauri, Fase 1) | — |
+| 2026-12-28 | S12 | RFC-0004 (API del relay, RFC 9421, PoW, extensión de admisión) redactado como borrador — **spec base completa (0001–0004)**; siguiente: S13 (scaffold Tauri, Fase 1) | `fd1692b` |
+| 2026-12-29 | S13 | Scaffold Tauri 2 + React en `apps/desktop` con Vitest, CI de UI y binario release macOS compilado (bundler/ventana no verificables en el sandbox del agente); siguiente: S14 (prototipo visual) | — |

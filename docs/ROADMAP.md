@@ -49,8 +49,8 @@ Blood escrito; decisiones abiertas de §12 de PLAN.md respondidas o registradas.
 **Objetivo:** una app Tauri 2 que se abre en macOS, Linux y Windows y permite **ver y
 tocar** el producto con datos simulados (sin cripto ni red todavía).
 
-- [ ] Scaffold Tauri 2 + React + Vite + TypeScript en `apps/desktop`; IPC tipado
-      (`tauri-specta`); lint/format; Vitest.
+- [x] Scaffold Tauri 2 + React + Vite + TypeScript en `apps/desktop`; Vitest (S13).
+- [ ] IPC tipado (`tauri-specta`); lint/format de UI.
 - [ ] Diseño visual base: layout, tipografía, modo claro/oscuro, iconografía, ES/EN.
 - [ ] Pantallas con datos simulados:
   - Onboarding (crear identidad → proteger → kit de recuperación → primer alias).
