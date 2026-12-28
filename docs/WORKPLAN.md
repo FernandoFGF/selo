@@ -158,8 +158,16 @@ El núcleo criptográfico no se toca durante el spike.
     puente, `Revocation`, códigos de error y vectores requeridos.
   - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
 
-- [ ] **S11–S12 — RFC-0003 a RFC-0004** ← siguiente S11 (uno por sesión, en inglés, en `docs/spec/`):
-      sobre/HPKE/adjuntos; API del relay y admisión.
+- [x] **S11 — RFC-0003 Sobre, HPKE y adjuntos.** (2026-12-28, borrador en inglés)
+  - [x] [`docs/spec/0003-envelope-hpke-and-attachments.md`](./spec/0003-envelope-hpke-and-attachments.md):
+    formato `Envelope` exacto (cabecera clara, `recipients` HPKE por dispositivo, payload
+    cifrado), suite HPKE fijada e info/AAD, firma del remitente, procedencia legacy,
+    blobs cifrados con claves en el payload, clasificación y retención, vectores requeridos.
+  - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
+
+- [ ] **S12 — RFC-0004 API del relay y admisión** ← siguiente (en inglés, en `docs/spec/`):
+      endpoints, autenticación RFC 9421, errores tipados, `grants_only`/`contact_requests`
+      (PoW) e interfaz de extensión.
 - [ ] **S13 — Arranque de Fase 1:** scaffold Tauri 2 + React + Vite + TypeScript en
       `apps/desktop`, CI de UI y primer build de prueba en macOS.
 - [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
@@ -196,4 +204,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S7 | Node LTS v26.15.1 + pnpm 12.31.0 instalados en `~/.local/node` y verificados; **S7 cerrada**; siguiente: S8 (workspace Rust + CI) | `bf527d2` |
 | 2026-12-28 | S8 | Workspace Rust creado (5 crates vacías, toolchain 1.101.0, `deny.toml`, CI); fmt/clippy/test/deny/audit en verde en local; siguiente: S9 (RFC-0001) | `bb54fe5` |
 | 2026-12-28 | S9 | RFC-0001 (identidad, dispositivos y alias) redactado como borrador en `docs/spec/`; siguiente: S10 (RFC-0002, dCBOR/permisos) | `647ac28` |
-| 2026-12-28 | S10 | RFC-0002 (perfil dCBOR v1, `Grant`/`Revocation`, DNS `_selo`) redactado como borrador; siguiente: S11 (RFC-0003, sobre/HPKE) | — |
+| 2026-12-28 | S10 | RFC-0002 (perfil dCBOR v1, `Grant`/`Revocation`, DNS `_selo`) redactado como borrador; siguiente: S11 (RFC-0003, sobre/HPKE) | `86c24f9` |
+| 2026-12-28 | S11 | RFC-0003 (sobre, HPKE por dispositivo, payload, blobs y procedencia legacy) redactado como borrador; siguiente: S12 (RFC-0004, API del relay) | — |
