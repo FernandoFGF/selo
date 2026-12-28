@@ -19,13 +19,25 @@
 //! blob encryption, `thiserror` for typed errors with stable codes,
 //! `unicode-normalization` for the RFC-0002 NFC check. No custom crypto.
 
+pub mod admission;
+pub mod attestation;
+pub mod backup;
 pub mod base32;
+pub mod bip39;
 pub mod dcbor;
 pub mod envelope;
 pub mod error;
 pub mod grant;
 pub mod identity;
 pub mod objects;
+
+pub use admission::{
+    SignatureBaseInput, find_pow_solution, leading_zero_bits, pow_digest, pow_valid,
+    sign_signature_base, signature_base, verify_signature_base,
+};
+pub use attestation::{DomainAttestation, is_attested, parse_attestation};
+pub use backup::{BackupParams, decrypt_backup, encrypt_backup};
+pub use bip39::{mnemonic_from_entropy, mnemonic_to_entropy, root_seed_from_mnemonic};
 
 pub use dcbor::{Value, decode_strict, encode};
 pub use envelope::{

@@ -1,0 +1,55 @@
+{
+  "description": "RFC-0004 relay API vectors. TEST-ONLY keys.",
+  "http_signature": {
+    "method": "POST",
+    "target_uri": "https://relay.example/v1/messages",
+    "date": "Tue, 29 Dec 2026 00:00:00 GMT",
+    "body_sha256_b64": "8K7/SXRnV5fadOlRHrvJG4DreOk2uiFX9du94VyPFXA=",
+    "content_digest": "sha-256=:8K7/SXRnV5fadOlRHrvJG4DreOk2uiFX9du94VyPFXA=:",
+    "created": 1798502400,
+    "expires": 1798502700,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "keyid": "3ia5szz2nyq3uit6ose24e6h3byg57e2vzyz4r6c4f4wgmx54lvq",
+    "signer_sign_seed_hex": "89f2254f5dc7c77677e880ee5805961bc369953cb25c6a934a0c766960015ca2",
+    "signer_pub_hex": "da01d9673a6e21ba227e7489ae13c7d8706efc9aae719e47c2e1796332fde2eb",
+    "signature_base": "\"@method\": POST\n\"@target-uri\": https://relay.example/v1/messages\n\"date\": Tue, 29 Dec 2026 00:00:00 GMT\n\"content-digest\": sha-256=:8K7/SXRnV5fadOlRHrvJG4DreOk2uiFX9du94VyPFXA=:\n\"@signature-params\": (\"@method\" \"@target-uri\" \"date\" \"content-digest\");created=1798502400;expires=1798502700;nonce=\"AAECAwQFBgcICQoLDA0ODw\";keyid=\"3ia5szz2nyq3uit6ose24e6h3byg57e2vzyz4r6c4f4wgmx54lvq\"",
+    "signature_hex": "03f0a6306f51cbc7a263bdd6be1d2ccce87cea7161728c0e1158b1edf7fec09a02724196e832b13d5640c946a5b3ce630a6884ff82d1fc643fa3c30c127bda09"
+  },
+  "pow": {
+    "challenge_id_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "alias_id_hex": "00112233445566778899aabbccddeeff",
+    "difficulty": 12,
+    "solution_nonce": 1953,
+    "digest_hex": "000a56d254159fc5fa61d2e91e72f7d91bd84b891508594fcfabf772a016af75",
+    "leading_zero_bits": 12
+  },
+  "attestation": {
+    "valid_records": [
+      "v=selo; key=iqea4bhe7mzi54tu4dklwfg5hh6rr4vtc4ujs4xzl3cpdi7nxfsq; relay=https://relay.example",
+      "v=selo; key=3ia5szz2nyq3uit6ose24e6h3byg57e2vzyz4r6c4f4wgmx54lvq; relay=https://relay.example"
+    ],
+    "valid_key_hex": "44080e04e4fb328ef274e0d4bb14dd39fd18f2b317289972f95ec4f1a3edb965",
+    "valid_relay": "https://relay.example",
+    "invalid_records": [
+      "",
+      "v=selo; key=AAAA; relay=https://relay.example",
+      "v=selo;key=iqea4bhe7mzi54tu4dklwfg5hh6rr4vtc4ujs4xzl3cpdi7nxfsq;relay=https://relay.example",
+      "key=iqea4bhe7mzi54tu4dklwfg5hh6rr4vtc4ujs4xzl3cpdi7nxfsq; v=selo; relay=https://relay.example",
+      "v=selo; key=IQEA4BHE7MZI54TU4DKLWFG5HH6RR4VTC4UJS4XZL3CPDI7NXFSQ; relay=https://relay.example",
+      "v=selo; key=iqea4bhe7mzi54tu4dklwfg5hh6rr4vtc4ujs4xzl3cpdi7nxfsq; relay=http://relay.example",
+      "v=selo; key=iqea4bhe7mzi54tu4dklwfg5hh6rr4vtc4ujs4xzl3cpdi7nxfsq; relay=https://relay.example; extra=1",
+      "v=other; key=iqea4bhe7mzi54tu4dklwfg5hh6rr4vtc4ujs4xzl3cpdi7nxfsq; relay=https://relay.example"
+    ]
+  },
+  "backup": {
+    "description": "SELOBAK1 format: magic||salt16||mem/iter/par u32be||nonce24||XChaCha20-Poly1305(Argon2id key, AAD=header). Parameters are test-only (tiny).",
+    "plaintext_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "passphrase": "correct horse battery staple",
+    "salt_hex": "000102030405060708090a0b0c0d0e0f",
+    "nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+    "mem_kib": 64,
+    "iterations": 3,
+    "parallelism": 1,
+    "ciphertext_hex": "53454c4f42414b31000102030405060708090a0b0c0d0e0f000000400000000300000001000102030405060708090a0b0c0d0e0f1011121314151617ae9dd81701f01b5ceb493b642172e2ded52c0d6722cbd62d4d07fe4dfb87817ee733c52adfd5628b03ae7bfc3714ecb4"
+  }
+}

@@ -433,3 +433,131 @@ fn rfc0003_blob_vector() {
         plaintext
     );
 }
+
+#[test]
+fn rfc0001_bip39_cases() {
+    let vectors = load("rfc0001-identity.json");
+    for case in vectors["bip39"].as_array().unwrap() {
+        let entropy: [u8; 32] = hex_array(case["entropy_hex"].as_str().unwrap());
+        let phrase = case["mnemonic"].as_str().unwrap();
+        let passphrase = case["passphrase"].as_str().unwrap();
+        assert_eq!(
+            selo_core::mnemonic_from_entropy(&entropy).unwrap(),
+            phrase,
+            "case {}",
+            case["name"]
+        );
+        assert_eq!(
+            hex_array::<64>(case["seed_hex"].as_str().unwrap()),
+            selo_core::root_seed_from_mnemonic(phrase, passphrase).unwrap()
+        );
+        assert_eq!(selo_core::mnemonic_to_entropy(phrase).unwrap(), entropy);
+    }
+    // Corrupted checksum phrase must be rejected.
+    assert!(selo_core::root_seed_from_mnemonic(
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon zoo",
+        ""
+    )
+    .is_err());
+}
+
+#[test]
+fn rfc0004_attestation_cases() {
+    let vectors = load("rfc0004-relay-api.json");
+    let att = &vectors["attestation"];
+    let records: Vec<&str> = att["valid_records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    let key: [u8; 32] = hex_array(att["valid_key_hex"].as_str().unwrap());
+    let relay = att["valid_relay"].as_str().unwrap();
+    let parsed = selo_core::parse_attestation(records[0]).unwrap();
+    assert_eq!(parsed.pubkey, key);
+    assert_eq!(parsed.relay, relay);
+    assert!(selo_core::is_attested(&records, &key, relay));
+    assert!(!selo_core::is_attested(
+        &records,
+        &key,
+        "https://other.example"
+    ));
+    for bad in att["invalid_records"].as_array().unwrap() {
+        let record = bad.as_str().unwrap();
+        assert!(
+            selo_core::parse_attestation(record).is_err(),
+            "accepted invalid record {record:?}"
+        );
+    }
+}
+
+#[test]
+fn rfc0004_http_signature_and_pow_vectors() {
+    let vectors = load("rfc0004-relay-api.json");
+
+    let http = &vectors["http_signature"];
+    let input = selo_core::SignatureBaseInput {
+        method: http["method"].as_str().unwrap(),
+        target_uri: http["target_uri"].as_str().unwrap(),
+        query: None,
+        date: http["date"].as_str().unwrap(),
+        content_digest: Some(http["content_digest"].as_str().unwrap()),
+        created: http["created"].as_u64().unwrap(),
+        expires: http["expires"].as_u64().unwrap(),
+        nonce: http["nonce"].as_str().unwrap(),
+        keyid: http["keyid"].as_str().unwrap(),
+    };
+    let base = selo_core::signature_base(&input);
+    assert_eq!(base, http["signature_base"].as_str().unwrap());
+    let seed: [u8; 32] = hex_array(http["signer_sign_seed_hex"].as_str().unwrap());
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
+    let signature = selo_core::sign_signature_base(&base, &signing_key);
+    assert_eq!(
+        hex_array::<64>(http["signature_hex"].as_str().unwrap()),
+        signature
+    );
+    let pubkey: [u8; 32] = hex_array(http["signer_pub_hex"].as_str().unwrap());
+    selo_core::verify_signature_base(&base, &pubkey, &signature).unwrap();
+
+    let pow = &vectors["pow"];
+    let challenge: [u8; 32] = hex_array(pow["challenge_id_hex"].as_str().unwrap());
+    let alias_id: [u8; 16] = hex_array(pow["alias_id_hex"].as_str().unwrap());
+    let difficulty = pow["difficulty"].as_u64().unwrap() as u32;
+    let solution = pow["solution_nonce"].as_u64().unwrap();
+    let digest = selo_core::pow_digest(&challenge, &alias_id, solution);
+    assert_eq!(hex_array::<32>(pow["digest_hex"].as_str().unwrap()), digest);
+    assert!(selo_core::leading_zero_bits(&digest) >= difficulty);
+    assert!(selo_core::pow_valid(
+        &challenge, &alias_id, solution, difficulty
+    ));
+    assert_eq!(
+        selo_core::find_pow_solution(&challenge, &alias_id, difficulty, 1_000_000),
+        Some(solution)
+    );
+}
+
+#[test]
+fn rfc0004_backup_golden_vector() {
+    let vectors = load("rfc0004-relay-api.json");
+    let bak = &vectors["backup"];
+    let plaintext = hex_decode(bak["plaintext_hex"].as_str().unwrap());
+    let blob = hex_decode(bak["ciphertext_hex"].as_str().unwrap());
+    let passphrase = bak["passphrase"].as_str().unwrap();
+    assert_eq!(
+        selo_core::decrypt_backup(&blob, passphrase).unwrap(),
+        plaintext
+    );
+    // Deterministic re-encryption with the same inputs reproduces the blob.
+    let params = selo_core::BackupParams {
+        mem_kib: bak["mem_kib"].as_u64().unwrap() as u32,
+        iterations: bak["iterations"].as_u64().unwrap() as u32,
+        parallelism: bak["parallelism"].as_u64().unwrap() as u32,
+    };
+    let salt: [u8; 16] = hex_array(bak["salt_hex"].as_str().unwrap());
+    let nonce: [u8; 24] = hex_array(bak["nonce_hex"].as_str().unwrap());
+    assert_eq!(
+        selo_core::encrypt_backup(&plaintext, passphrase, salt, nonce, params).unwrap(),
+        blob
+    );
+    assert!(selo_core::decrypt_backup(&blob, "wrong passphrase").is_err());
+}

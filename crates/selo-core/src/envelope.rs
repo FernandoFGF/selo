@@ -759,7 +759,7 @@ fn hpke_open(agree_seed: &[u8; 32], kem_ct: &[u8], info: &[u8], ct: &[u8]) -> Re
         .map_err(|_| CoreError::DecryptionFailed)
 }
 
-fn xchacha_encrypt(
+pub(crate) fn xchacha_encrypt(
     key: &[u8; 32],
     nonce: &[u8; 24],
     aad: &[u8],
@@ -779,7 +779,7 @@ fn xchacha_encrypt(
         .map_err(|_| CoreError::EncryptionFailed)
 }
 
-fn xchacha_decrypt(
+pub(crate) fn xchacha_decrypt(
     key: &[u8; 32],
     nonce: &[u8; 24],
     aad: &[u8],

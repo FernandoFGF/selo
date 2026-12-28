@@ -222,6 +222,21 @@ El núcleo criptográfico no se toca durante el spike.
     vectores independientes. ✅ Siguiente rodaja: BIP39, atestación `_selo`, respaldo
     Argon2id y vectores RFC-0004.
 
+- [x] **S17 — Fase 2 (rodaja 3): BIP39, atestación, respaldo y vectores RFC-0004.** (2026-12-29)
+  - [x] BIP39 en `selo-core`: entropía→mnemónico 24 palabras, semilla por frase+passphrase
+    y recuperación de entropía, con casos independientes en `tests/vectors/` (incl. el
+    vector oficial de entropía cero). Corregido en el camino un error de conteo de bits
+    iniciales en PoW cazado por los vectores.
+  - [x] Atestación `_selo`: parseo estricto del TXT v1 y comprobación de coincidencia
+    clave/relay (rotación solapada incluida).
+  - [x] Respaldo cifrado `SELOBAK1`: Argon2id + XChaCha20-Poly1305 con AAD de cabecera y
+    topes de parámetros antes de derivar; golden en vectores RFC-0004.
+  - [x] RFC-0004: base de firma RFC 9421 del perfil SELO y PoW (digest, validez y búsqueda)
+    contra vectores independientes. Puertas en verde (23 tests en `selo-core`, deny con
+    `CC0-1.0` añadida para `bip39`, audit sin vulnerabilidades sobre 75 dependencias).
+  - *Hecho cuando:* BIP39/atestación/respaldo/RFC-0004 verificados contra vectores. ✅
+    Siguiente rodaja: property tests + fuzz de parsers y CLI `selo-dev` offline.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -259,4 +274,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S13 | Scaffold Tauri 2 + React en `apps/desktop` con Vitest, CI de UI y binario release macOS compilado (bundler/ventana no verificables en el sandbox del agente); siguiente: S14 (prototipo visual) | `a753abb` |
 | 2026-12-29 | S14 | Prototipo visual navegable con datos simulados (onboarding, bandeja, lector, redacción, alias, permisos, cuarentena, ajustes); siguiente: Fase 2 (núcleo `selo-core` con vectores RFC-0001/0002) | `7c8b938` |
 | 2026-12-29 | S15 | Fase 2 rodaja 1: vectores RFC-0001/0002 + `selo-core` (derivación de alias, dCBOR estricto, `Grant` firmado); 9 tests y deny/audit en verde; siguiente: `DeviceCert`/`AliasPolicy`/`Revocation` + Envelope | `2c624cb` |
-| 2026-12-29 | S16 | Fase 2 rodaja 2: `DeviceCert`/`AliasPolicy`/`Revocation` y Envelope HPKE con vectores RFC-0003 (Python↔Rust); 14 tests y deny/audit en verde; siguiente: BIP39, DNS `_selo`, respaldo Argon2id | — |
+| 2026-12-29 | S16 | Fase 2 rodaja 2: `DeviceCert`/`AliasPolicy`/`Revocation` y Envelope HPKE con vectores RFC-0003 (Python↔Rust); 14 tests y deny/audit en verde; siguiente: BIP39, DNS `_selo`, respaldo Argon2id | `c5f00cb` |
+| 2026-12-29 | S17 | Fase 2 rodaja 3: BIP39, atestación `_selo`, respaldo Argon2id `SELOBAK1` y vectores RFC-0004 (RFC 9421 + PoW); 23 tests y deny/audit en verde; siguiente: property/fuzz + CLI `selo-dev` | — |

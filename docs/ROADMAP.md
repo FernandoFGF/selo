@@ -79,21 +79,24 @@ revocar" con datos de ejemplo sin explicación previa.
       base32; parseo estricto; tests negativos. (`AliasId` ✅ S15; resto pendiente.)
 - [ ] Canonicalización dCBOR y contextos de firma `selo/.../v1`. (Codec dCBOR estricto y
       contexto `grant` ✅ S15.)
-- [ ] Semilla raíz, BIP39 (24 palabras), derivación de alias (`HKDF-SHA512`), `DeviceCert`,
-      `AliasPolicy`. (Derivación de alias ✅ S15; `DeviceCert`/`AliasPolicy` ✅ S16; BIP39 pendiente.)
+- [x] Semilla raíz, BIP39 (24 palabras), derivación de alias (`HKDF-SHA512`), `DeviceCert`,
+      `AliasPolicy` (S15–S17).
 - [ ] `Grant`: construcción, firma, verificación, vigencia, categoría, restricciones,
       `grant_id` = hash canónico; tests de manipulación de cada campo. (Implementado y
       verificado con vectores ✅ S15; manipulación exhaustiva por campo, pendiente.)
 - [x] `Revocation`: firma y verificación (S16; la idempotencia es semántica de
       almacenamiento del relay, Fase 3).
-- [ ] Attestation de dominio `_selo.<dominio>` (parseo TXT, verificación, solapamiento).
+- [x] Attestation de dominio `_selo.<dominio>` (S17: parseo TXT estricto y verificación
+      de coincidencia clave/relay, incl. rotación solapada; la resolución DNS vive en
+      cliente/relay).
 - [x] `Envelope`: cabecera clara, cifrado de contenido, envoltura HPKE por dispositivo,
       firma, apertura; `ContactRequest` como `kind` (S16; admisión PoW en Fase 3).
-- [ ] Respaldo cifrado (Argon2id + XChaCha20-Poly1305) y derivación de claves del almacén.
+- [x] Respaldo cifrado (Argon2id + XChaCha20-Poly1305) (S17, formato `SELOBAK1` con
+      topes de parámetros; la derivación de claves del almacén local va en `selo-client`).
 - [ ] Property tests (`proptest`) y fuzz targets (`cargo-fuzz`) de todos los parsers.
 - [ ] CLI `selo-dev`: `identity new/restore`, `alias new`, `grant issue/verify`,
       `envelope seal/open` (offline).
-- [ ] Vectores de prueba congelados en `tests/vectors/`. (RFC-0001/0002 ✅ S15; RFC-0003 ✅ S16; RFC-0004 pendiente.)
+- [x] Vectores de prueba congelados en `tests/vectors/`. (RFC-0001..0004 ✅ S15–S17.)
 
 **Criterio de salida:** demo local con dos identidades (A emite permiso, B firma y cifra, A
 abre y verifica); manipular cualquier byte relevante falla; vectores congelados.

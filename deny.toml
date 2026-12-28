@@ -4,7 +4,8 @@
 
 [licenses]
 # Unicode-3.0: permissive Unicode license used by unicode-normalization/unicode-ident.
-allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
+# CC0-1.0: public-domain dedication used by the bip39 crate and its bitcoin_hashes deps.
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "CC0-1.0"]
 confidence-threshold = 0.8
 
 [bans]

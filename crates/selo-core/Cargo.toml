@@ -11,6 +11,8 @@ workspace = true
 
 # Every dependency is justified in the crate-level docs (src/lib.rs).
 [dependencies]
+bip39 = "2"
+argon2 = "0.5"
 ed25519-dalek = "3"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 hkdf = "0.12"

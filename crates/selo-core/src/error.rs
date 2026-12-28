@@ -69,6 +69,18 @@ pub enum CoreError {
     /// Decrypted blob does not hash to its `blob_id`.
     #[error("blob hash mismatch")]
     BlobHashMismatch,
+    /// Mnemonic phrase invalid (word count, words or checksum).
+    #[error("invalid mnemonic phrase")]
+    InvalidMnemonic,
+    /// `_selo.<domain>` TXT record does not match the v1 grammar.
+    #[error("invalid domain attestation record")]
+    InvalidAttestation,
+    /// Encrypted backup bytes are malformed.
+    #[error("invalid backup format")]
+    InvalidBackup,
+    /// Backup KDF parameters are missing, malformed or above safety caps.
+    #[error("invalid backup parameters")]
+    InvalidBackupParameters,
 }
 
 impl CoreError {
@@ -96,6 +108,10 @@ impl CoreError {
             Self::DecryptionFailed => "decryption_failed",
             Self::EncryptionFailed => "encryption_failed",
             Self::BlobHashMismatch => "blob_hash_mismatch",
+            Self::InvalidMnemonic => "invalid_mnemonic",
+            Self::InvalidAttestation => "invalid_attestation",
+            Self::InvalidBackup => "invalid_backup",
+            Self::InvalidBackupParameters => "invalid_backup_parameters",
         }
     }
 }
