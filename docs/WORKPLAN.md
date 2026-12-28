@@ -31,7 +31,8 @@
       `1065ae1`): README, PLAN, ARCHITECTURE, MIGRATION, ROADMAP, THREAT_MODEL, AGENTS,
       ADR-0001..0004, spec/rfcs índice.
 - [ ] **Fase 0 — Fundaciones** (en curso).
-- [ ] **Spike Blood** (siguiente; timebox de 5 sesiones).
+- [ ] **Spike Blood** (en curso: S1 hecha; siguiente S2; timebox de 5 sesiones).
+      Notas: [`spikes/blood/NOTAS.md`](../spikes/blood/NOTAS.md).
 
 **Entorno de tu Mac:**
 
@@ -76,13 +77,14 @@ El núcleo criptográfico no se toca durante el spike.
 
 ### Spike Blood (Fase 0) — 5 sesiones
 
-- [ ] **S1 — Instalar y verificar la toolchain.**
-  - Descargar el instalador oficial de `v0.0.25`, revisarlo y ejecutarlo (previa
-    autorización) para `macos-arm64`; comprobar `blood --version`.
-  - Leer `blood guide` y `blood guide std`; guardar notas en `spikes/blood/NOTAS.md`.
-  - *Hecho cuando:* `blood --version` responde `0.0.25` y hay notas iniciales.
+- [x] **S1 — Instalar y verificar la toolchain.** (2026-12-28)
+  - [x] Descargar el instalador oficial de `v0.0.25`, revisarlo y ejecutarlo (previa
+    autorización) para `macos-arm64`; comprobar `blood --version` → `0.0.25`.
+  - [x] Leer `blood guide`, `blood guide packages`, `ui` y `traps`; notas en
+    `spikes/blood/NOTAS.md`.
+  - *Hecho cuando:* `blood --version` responde `0.0.25` y hay notas iniciales. ✅
 
-- [ ] **S2 — Primer proyecto Blood aplicado a SELO.**
+- [ ] **S2 — Primer proyecto Blood aplicado a SELO.** ← siguiente
   - `blood new` en `spikes/blood/` y probar `check`, `test`, `build`, `run` (medir tiempos
     y tamaño del binario).
   - Mini-CLI con `@derive(std.Json)` que modele un `Alias` y un `Grant` de laboratorio
@@ -136,7 +138,7 @@ El núcleo criptográfico no se toca durante el spike.
 
 | Tema | Para cuándo | Estado |
 | --- | --- | --- |
-| ¿Autorizas instalar Blood 0.0.25 en tu Mac? | S1 | pendiente |
+| ¿Autorizas instalar Blood 0.0.25 en tu Mac? | S1 | hecho (2026-12-28) |
 | Licencia: ¿Apache-2.0 para todo o AGPL-3.0 solo para relay/app? | antes de contribuciones externas | pendiente |
 | Relay público alpha: ¿lo alojamos nosotros o solo auto-hospedado? | F2–F3 | pendiente |
 | Dedicación (horas/semana) y equipo | para ajustar calendario | pendiente |
@@ -149,4 +151,5 @@ El núcleo criptográfico no se toca durante el spike.
 
 | Fecha | Sesión | Resultado | Commit |
 | --- | --- | --- | --- |
-| 2026-12-28 | S0 | Plan de trabajo creado y publicado; siguiente: S1 (instalar Blood) | — |
+| 2026-12-28 | S0 | Plan de trabajo creado y publicado; siguiente: S1 (instalar Blood) | `b7d0d89` |
+| 2026-12-28 | S1 | Blood 0.0.25 instalado en `~/.blood` y verificado; notas en `spikes/blood/NOTAS.md`; siguiente: S2 (primer proyecto) | — |

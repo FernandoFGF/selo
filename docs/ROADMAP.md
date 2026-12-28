@@ -30,8 +30,10 @@ Blood.
       - RFC-0002 Permisos, revocaciones y canonicalización (dCBOR, contextos de firma).
       - RFC-0003 Sobre, HPKE y adjuntos.
       - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión).
-- [ ] **Spike Blood (timebox 1 semana):** instalar toolchain, prototipo mínimo de UI o
-      herramienta, evaluar plataformas/cripto/paquetes; anexo con resultados al ADR-0002.
+- [ ] **Spike Blood (timebox 1 semana, en curso):** instalar toolchain (✅ S1), prototipo
+      mínimo de UI o herramienta, evaluar plataformas/cripto/paquetes; anexo con resultados
+      al ADR-0002. Seguimiento por sesiones en [`WORKPLAN.md`](./WORKPLAN.md) y notas en
+      `spikes/blood/NOTAS.md`.
 - [ ] `infra/docker-compose.yml` (Postgres + MinIO) y `rust-toolchain.toml`.
 
 **Criterio de salida:** CI verde con workspace vacío; spec v0.1 revisable; anexo del spike
