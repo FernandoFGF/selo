@@ -51,6 +51,24 @@ pub enum CoreError {
     /// A fixed-size key or identifier had the wrong length.
     #[error("invalid key or identifier length")]
     InvalidKeyLength,
+    /// A `DeviceCert` does not belong to the presented root identity.
+    #[error("identity mismatch")]
+    IdentityMismatch,
+    /// Envelope structure or payload schema violation.
+    #[error("invalid envelope")]
+    InvalidEnvelope,
+    /// HPKE seal/open failed.
+    #[error("HPKE operation failed")]
+    HpkeFailed,
+    /// AEAD decryption or authentication failed.
+    #[error("decryption failed")]
+    DecryptionFailed,
+    /// AEAD encryption failed.
+    #[error("encryption failed")]
+    EncryptionFailed,
+    /// Decrypted blob does not hash to its `blob_id`.
+    #[error("blob hash mismatch")]
+    BlobHashMismatch,
 }
 
 impl CoreError {
@@ -72,6 +90,12 @@ impl CoreError {
             Self::GrantIdMismatch => "grant_id_mismatch",
             Self::InvalidSignature => "invalid_signature",
             Self::InvalidKeyLength => "invalid_key_length",
+            Self::IdentityMismatch => "identity_mismatch",
+            Self::InvalidEnvelope => "invalid_envelope",
+            Self::HpkeFailed => "hpke_failed",
+            Self::DecryptionFailed => "decryption_failed",
+            Self::EncryptionFailed => "encryption_failed",
+            Self::BlobHashMismatch => "blob_hash_mismatch",
         }
     }
 }

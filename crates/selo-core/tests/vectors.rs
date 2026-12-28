@@ -202,3 +202,234 @@ fn rfc0002_grant_sign_verify_and_vectors() {
     tampered.label = Some("Other".to_owned());
     assert!(tampered.verify().is_err());
 }
+
+#[test]
+fn rfc0001_device_cert_and_alias_policy_vectors() {
+    use selo_core::objects::{
+        Admission, AliasPolicy, DeviceCert, PolicyDevice, PolicyLimits, PolicyState,
+    };
+
+    let vectors = load("rfc0001-identity.json");
+    let root_seed: [u8; 64] = hex_array(vectors["root_key"]["root_seed_hex"].as_str().unwrap());
+    let root_key = selo_core::root_signing_key(&root_seed);
+    let root_pub = root_key.verifying_key().to_bytes();
+
+    let dev = &vectors["device_cert"];
+    let device_sign_seed: [u8; 32] = hex_array(dev["device_sign_seed_hex"].as_str().unwrap());
+    let device_key = ed25519_dalek::SigningKey::from_bytes(&device_sign_seed);
+    let cert = DeviceCert::signed(
+        &root_key,
+        hex_array(dev["device_id_hex"].as_str().unwrap()),
+        &device_key,
+        hex_array(dev["device_enc_pub_hex"].as_str().unwrap()),
+        dev["fields"]["label"].as_str().unwrap().to_owned(),
+        dev["fields"]["created_at"].as_u64().unwrap(),
+        Some(dev["fields"]["not_after"].as_u64().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        hex_decode(dev["canonical_without_signature_hex"].as_str().unwrap()),
+        cert.canonical_without_signature().unwrap()
+    );
+    assert_eq!(
+        hex_array::<64>(dev["signature_hex"].as_str().unwrap()),
+        cert.signature
+    );
+    cert.verify(&root_pub).unwrap();
+    assert!(cert.verify(&[0u8; 32]).is_err());
+
+    let pol = &vectors["alias_policy"];
+    let alias_seed: [u8; 32] = hex_array(pol["alias_sign_seed_hex"].as_str().unwrap());
+    let alias_key = ed25519_dalek::SigningKey::from_bytes(&alias_seed);
+    let policy = AliasPolicy::signed(
+        &alias_key,
+        hex_array(
+            vectors["alias_derivation"]["alias_id_hex"]
+                .as_str()
+                .unwrap(),
+        ),
+        pol["fields"]["domain"].as_str().unwrap().to_owned(),
+        pol["fields"]["relay_url"].as_str().unwrap().to_owned(),
+        pol["fields"]["policy_serial"].as_u64().unwrap(),
+        PolicyState::Active,
+        vec![PolicyDevice {
+            device_id: hex_array(dev["device_id_hex"].as_str().unwrap()),
+            sign_pub: hex_array(dev["device_sign_pub_hex"].as_str().unwrap()),
+            enc_pub: hex_array(dev["device_enc_pub_hex"].as_str().unwrap()),
+        }],
+        vec![Category::Documents, Category::Personal],
+        Admission::ContactRequests {
+            pow_difficulty: pol["fields"]["pow_difficulty"].as_u64().unwrap(),
+        },
+        PolicyLimits {
+            max_message_bytes: pol["fields"]["max_message_bytes"].as_u64().unwrap(),
+            max_attachment_bytes: pol["fields"]["max_attachment_bytes"].as_u64().unwrap(),
+            contact_request_max_bytes: pol["fields"]["contact_request_max_bytes"].as_u64().unwrap(),
+        },
+        pol["fields"]["updated_at"].as_u64().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        hex_decode(pol["canonical_without_signature_hex"].as_str().unwrap()),
+        policy.canonical_without_signature().unwrap()
+    );
+    assert_eq!(
+        hex_array::<64>(pol["signature_hex"].as_str().unwrap()),
+        policy.signature
+    );
+    policy.verify().unwrap();
+}
+
+#[test]
+fn rfc0002_revocation_vector() {
+    use selo_core::Revocation;
+
+    let vectors = load("rfc0002-canonical-grants.json");
+    let rev = &vectors["revocation"];
+    let fields = &rev["fields"];
+    let alias_seed: [u8; 32] = hex_array(rev["alias_sign_seed_hex"].as_str().unwrap());
+    let alias_key = ed25519_dalek::SigningKey::from_bytes(&alias_seed);
+    let revocation = Revocation::signed(
+        &alias_key,
+        hex_array(fields["alias_id_hex"].as_str().unwrap()),
+        hex_array(fields["grant_id_hex"].as_str().unwrap()),
+        fields["revoked_at"].as_u64().unwrap(),
+        Some(fields["reason"].as_str().unwrap().to_owned()),
+    )
+    .unwrap();
+    assert_eq!(
+        hex_decode(rev["canonical_without_signature_hex"].as_str().unwrap()),
+        revocation.canonical_without_signature().unwrap()
+    );
+    assert_eq!(
+        hex_array::<64>(rev["signature_hex"].as_str().unwrap()),
+        revocation.signature
+    );
+    revocation
+        .verify(&hex_array(rev["issuer_pub_hex"].as_str().unwrap()))
+        .unwrap();
+}
+
+#[test]
+fn rfc0003_envelope_open_python_vector_and_roundtrip() {
+    use selo_core::envelope::{
+        AttachmentRef, ClearHeader, Envelope, MessageKind, RecipientWrap, Sender,
+    };
+
+    let vectors = load("rfc0003-envelope.json");
+    let env_v = &vectors["envelope"];
+    let blob_v = &vectors["blob"];
+
+    let device_id: [u8; 16] = hex_array(env_v["device_id_hex"].as_str().unwrap());
+    let agree_seed: [u8; 32] = hex_array(env_v["device_agree_seed_hex"].as_str().unwrap());
+    let blob_id: [u8; 32] = hex_array(blob_v["blob_id_hex"].as_str().unwrap());
+
+    let header = ClearHeader {
+        message_id: hex_array(env_v["message_id_hex"].as_str().unwrap()),
+        alias_id: hex_array(env_v["alias_id_hex"].as_str().unwrap()),
+        domain: env_v["header"]["domain"].as_str().unwrap().to_owned(),
+        created_at: env_v["header"]["created_at"].as_u64().unwrap(),
+        expires_at: None,
+        kind: MessageKind::Message,
+        content_size: env_v["header"]["content_size"].as_u64().unwrap(),
+        grant_id: Some(hex_array(env_v["header"]["grant_id_hex"].as_str().unwrap())),
+        provenance: None,
+        admission: None,
+        blobs: vec![blob_id],
+    };
+    let envelope = Envelope {
+        clear_header: header.clone(),
+        ciphertext: hex_decode(env_v["ciphertext_hex"].as_str().unwrap()),
+        recipients: env_v["recipients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| RecipientWrap {
+                device_id: hex_array(r["device_id_hex"].as_str().unwrap()),
+                kem_ct: hex_decode(r["kem_ct_hex"].as_str().unwrap()),
+                ct: hex_decode(r["ct_hex"].as_str().unwrap()),
+            })
+            .collect(),
+        sender_signature: Some(hex_array(env_v["sender_signature_hex"].as_str().unwrap())),
+    };
+
+    // The Rust HPKE implementation must open the Python-generated envelope.
+    let payload = selo_core::open_envelope(&envelope, &device_id, &agree_seed).unwrap();
+    assert_eq!(
+        payload.subject,
+        env_v["payload"]["subject"].as_str().unwrap()
+    );
+    assert_eq!(payload.text, env_v["payload"]["text"].as_str().unwrap());
+    match &payload.sender {
+        Sender::Domain { domain, key, .. } => {
+            assert_eq!(domain, env_v["payload"]["sender_domain"].as_str().unwrap());
+            assert_eq!(
+                key,
+                &hex_array::<32>(env_v["sender_pub_hex"].as_str().unwrap())
+            );
+        }
+        other => panic!("unexpected sender {other:?}"),
+    }
+    selo_core::verify_sender(
+        &header,
+        &envelope.ciphertext,
+        &hex_array(env_v["sender_pub_hex"].as_str().unwrap()),
+        &envelope.sender_signature.unwrap(),
+    )
+    .unwrap();
+
+    // Wire round-trip through canonical dCBOR.
+    let wire = envelope.to_bytes().unwrap();
+    let parsed = Envelope::from_bytes(&wire).unwrap();
+    assert_eq!(parsed, envelope);
+
+    // Seal/open round-trip with the Rust implementation.
+    let mut header2 = header.clone();
+    let mut sealed = selo_core::seal_envelope(
+        &mut header2,
+        &payload,
+        &[(
+            device_id,
+            hex_array(env_v["device_enc_pub_hex"].as_str().unwrap()),
+        )],
+        [7u8; 32],
+        [9u8; 24],
+    )
+    .unwrap();
+    let sender_seed: [u8; 32] = hex_array(env_v["sender_sign_seed_hex"].as_str().unwrap());
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&sender_seed);
+    sealed.sender_signature =
+        Some(selo_core::sign_sender(&header2, &sealed.ciphertext, &sender_key).unwrap());
+    let reopened = selo_core::open_envelope(&sealed, &device_id, &agree_seed).unwrap();
+    assert_eq!(reopened, payload);
+    let _ = AttachmentRef {
+        blob_id,
+        filename: blob_v["filename"].as_str().unwrap().to_owned(),
+        media_type: blob_v["media_type"].as_str().unwrap().to_owned(),
+        size: blob_v["size"].as_u64().unwrap(),
+        key: hex_array(blob_v["key_hex"].as_str().unwrap()),
+        nonce: hex_array(blob_v["nonce_hex"].as_str().unwrap()),
+    };
+}
+
+#[test]
+fn rfc0003_blob_vector() {
+    let vectors = load("rfc0003-envelope.json");
+    let blob = &vectors["blob"];
+    let plaintext = hex_decode(blob["plaintext_hex"].as_str().unwrap());
+    let key: [u8; 32] = hex_array(blob["key_hex"].as_str().unwrap());
+    let nonce: [u8; 24] = hex_array(blob["nonce_hex"].as_str().unwrap());
+    let (blob_id, ciphertext) = selo_core::encrypt_blob(&plaintext, &key, &nonce).unwrap();
+    assert_eq!(
+        hex_array::<32>(blob["blob_id_hex"].as_str().unwrap()),
+        blob_id
+    );
+    assert_eq!(
+        hex_decode(blob["ciphertext_hex"].as_str().unwrap()),
+        ciphertext
+    );
+    assert_eq!(
+        selo_core::decrypt_blob(&blob_id, &ciphertext, &key, &nonce).unwrap(),
+        plaintext
+    );
+}

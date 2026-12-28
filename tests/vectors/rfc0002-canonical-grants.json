@@ -319,5 +319,17 @@
       "label": "Purchases",
       "grantee_domain": "shop.example"
     }
+  },
+  "revocation": {
+    "alias_sign_seed_hex": "89f2254f5dc7c77677e880ee5805961bc369953cb25c6a934a0c766960015ca2",
+    "issuer_pub_hex": "da01d9673a6e21ba227e7489ae13c7d8706efc9aae719e47c2e1796332fde2eb",
+    "canonical_without_signature_hex": "a561767273656c6f2f7265766f636174696f6e2f763166726561736f6e6c757365722d7265717565737468616c6961735f69645000112233445566778899aabbccddeeff686772616e745f69645820e21591c5d2a7168a47da291b358a4c719616fe28af3bc4da3579631147241c4a6a7265766f6b65645f61741a69570a80",
+    "signature_hex": "ba591639a5dacb68347761af1478d508676246ba7d5b9c4e413578a3c9df569dfea72efbb36c98ce806cf43653b8c4f779076c08b14917dbd03859db1492a303",
+    "fields": {
+      "alias_id_hex": "00112233445566778899aabbccddeeff",
+      "grant_id_hex": "e21591c5d2a7168a47da291b358a4c719616fe28af3bc4da3579631147241c4a",
+      "revoked_at": 1767312000,
+      "reason": "user-request"
+    }
   }
 }

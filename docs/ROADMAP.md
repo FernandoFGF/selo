@@ -80,19 +80,20 @@ revocar" con datos de ejemplo sin explicación previa.
 - [ ] Canonicalización dCBOR y contextos de firma `selo/.../v1`. (Codec dCBOR estricto y
       contexto `grant` ✅ S15.)
 - [ ] Semilla raíz, BIP39 (24 palabras), derivación de alias (`HKDF-SHA512`), `DeviceCert`,
-      `AliasPolicy`. (Derivación de alias ✅ S15; BIP39 y objetos, siguiente rodaja.)
+      `AliasPolicy`. (Derivación de alias ✅ S15; `DeviceCert`/`AliasPolicy` ✅ S16; BIP39 pendiente.)
 - [ ] `Grant`: construcción, firma, verificación, vigencia, categoría, restricciones,
       `grant_id` = hash canónico; tests de manipulación de cada campo. (Implementado y
       verificado con vectores ✅ S15; manipulación exhaustiva por campo, pendiente.)
-- [ ] `Revocation`: firma, verificación, idempotencia.
+- [x] `Revocation`: firma y verificación (S16; la idempotencia es semántica de
+      almacenamiento del relay, Fase 3).
 - [ ] Attestation de dominio `_selo.<dominio>` (parseo TXT, verificación, solapamiento).
-- [ ] `Envelope`: cabecera clara, cifrado de contenido, envoltura HPKE por dispositivo,
-      firma, apertura; `ContactRequest`.
+- [x] `Envelope`: cabecera clara, cifrado de contenido, envoltura HPKE por dispositivo,
+      firma, apertura; `ContactRequest` como `kind` (S16; admisión PoW en Fase 3).
 - [ ] Respaldo cifrado (Argon2id + XChaCha20-Poly1305) y derivación de claves del almacén.
 - [ ] Property tests (`proptest`) y fuzz targets (`cargo-fuzz`) de todos los parsers.
 - [ ] CLI `selo-dev`: `identity new/restore`, `alias new`, `grant issue/verify`,
       `envelope seal/open` (offline).
-- [ ] Vectores de prueba congelados en `tests/vectors/`. (RFC-0001/0002 ✅ S15; RFC-0003/0004 pendientes.)
+- [ ] Vectores de prueba congelados en `tests/vectors/`. (RFC-0001/0002 ✅ S15; RFC-0003 ✅ S16; RFC-0004 pendiente.)
 
 **Criterio de salida:** demo local con dos identidades (A emite permiso, B firma y cifra, A
 abre y verifica); manipular cualquier byte relevante falla; vectores congelados.
