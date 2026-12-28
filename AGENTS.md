@@ -14,6 +14,8 @@ visión, arquitectura, plan de migración desde el correo clásico y la futura i
   - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — diseño técnico completo.
   - [`docs/MIGRATION.md`](./docs/MIGRATION.md) — migración gradual desde email.
   - [`docs/ROADMAP.md`](./docs/ROADMAP.md) — fases, tareas y criterios de salida.
+  - [`docs/WORKPLAN.md`](./docs/WORKPLAN.md) — plan de trabajo por sesiones y registro; ahí
+    está la siguiente tarea concreta y su estado.
   - [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md) — activos, adversarios y mitigaciones.
   - [`docs/adr/`](./docs/adr/) — decisiones de arquitectura aceptadas.
 - Idioma: planificación en **español**; código, identificadores, commits y especificación
@@ -119,10 +121,10 @@ cd apps/desktop && pnpm test && pnpm tauri dev       # app de escritorio
 
 ## Cómo enfocar el trabajo con OpenCode
 
-1. Lee `docs/PLAN.md`, `docs/ARCHITECTURE.md` y la fase activa de `docs/ROADMAP.md` antes
-   de cada sesión.
+1. Lee `docs/PLAN.md`, `docs/ARCHITECTURE.md`, `docs/WORKPLAN.md` y la fase activa de
+   `docs/ROADMAP.md` antes de cada sesión.
 2. Trabaja en rodajas verticales pequeñas (un endpoint, un tipo, un flujo) con tests.
-3. Al terminar una tarea, marca la casilla en `docs/ROADMAP.md` y anota en el commit qué
-   RFC/ADR la respalda.
+3. Al terminar una tarea, marca la casilla en `docs/WORKPLAN.md` y `docs/ROADMAP.md`,
+   anota la sesión en el registro de `WORKPLAN.md` y en el commit qué RFC/ADR la respalda.
 4. Si encuentras una decisión abierta (§12 de PLAN.md), no la resuelvas por tu cuenta:
    regístrala o pregunta.

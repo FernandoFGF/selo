@@ -1,0 +1,152 @@
+# SELO — Plan de trabajo por sesiones
+
+> Documento vivo. Traduce [`ROADMAP.md`](./ROADMAP.md) en tareas pequeñas para avanzar
+> **tú y yo, paso a paso**. Al empezar cada sesión se lee este archivo; al terminarla se
+> actualiza el estado y se commitea.
+
+---
+
+## 1. Cómo trabajamos
+
+- **Sesiones cortas:** cada sesión resuelve 1–2 tareas concretas con un resultado que se
+  puede ver o probar. Nada de bloques de semanas sin entregable.
+- **Reparto:**
+  - **Yo (OpenCode):** investigo, escribo documentos y código, ejecuto comandos en tu Mac
+    y dejo cada cambio commiteado.
+  - **Tú:** decides producto y prioridades, apruebas instalaciones, pruebas visualmente lo
+    que sea de usuario y me dices si algo no encaja.
+- **Cierre de sesión:** marco las casillas aquí y en `ROADMAP.md`, hago commit con
+  Conventional Commits y push a `main`. (El push lo hago yo con el proxy DoH local; si
+  fallara, te doy el comando exacto.)
+- **Puertas:** lo que requiera instalar software o tocar tu sistema te lo pido antes, con
+  el comando exacto. Las decisiones abiertas de [`PLAN.md`](./PLAN.md) §12 no se asumen en
+  silencio: se preguntan o se registran en un ADR.
+- **Si algo no sale:** no se fuerza; se documenta el fallo y decidimos alternativa.
+
+---
+
+## 2. Estado (2026-12-28)
+
+- [x] Documentación SELO v0.3 publicada en `https://github.com/FernandoFGF/selo` (`main` en
+      `1065ae1`): README, PLAN, ARCHITECTURE, MIGRATION, ROADMAP, THREAT_MODEL, AGENTS,
+      ADR-0001..0004, spec/rfcs índice.
+- [ ] **Fase 0 — Fundaciones** (en curso).
+- [ ] **Spike Blood** (siguiente; timebox de 5 sesiones).
+
+**Entorno de tu Mac:**
+
+- Apple M4, macOS 26.5.1, Xcode Command Line Tools 21.0.0, Python 3.14.
+- **No instalados todavía:** Blood, Rust (`rustc`/`cargo`), Node/pnpm. `brew` sí está.
+- Red del agente: el DNS directo no funciona en mi shell; uso un proxy DoH local temporal
+  (1.1.1.1) para `git`, descargas y API de GitHub. No cambia la configuración del sistema.
+
+---
+
+## 3. Qué es el spike de Blood y por qué lo hacemos
+
+Un **spike** es un experimento con tiempo límite para reducir una incertidumbre. Tú
+prefieres **Blood** si es viable, así que el ADR-0002 decidió:
+
+- Construir el núcleo, el relay y la app en **Rust + Tauri 2** (macOS, Linux y Windows).
+- **No descartar Blood:** dedicarle **1 semana / 5 sesiones** para medir con hechos dónde
+  podría aportar valor sin riesgo (herramienta, CLI, componente de UI o WASM aislado).
+
+**Preguntas que debe responder el spike:**
+
+1. ¿Instala y funciona bien en tu Mac (macOS arm64) y qué tal es la experiencia?
+2. ¿Qué cubre de lo que SELO necesita? Formatos (CBOR/JSON), CLI, tests/propiedad, HTTP,
+   SQL, UI nativa, WASM y cripto (aunque sea sin auditar).
+3. ¿Se puede aislar e interoperar con Rust (FFI/WASM) sin puentes inseguros?
+4. ¿Qué madurez real tiene para un proyecto a 5 años (versión, Windows, comunidad,
+   cambios incompatibles)?
+
+**Criterio de decisión (ADR-0002):** cualquiera de estos abre la puerta a usar Blood en
+más partes: estabilidad 1.0 con compatibilidad, UI nativa y empaquetado firmado en las
+tres plataformas, cripto/TLS auditadas o interoperabilidad segura con crates auditadas,
+ecosistema suficiente.
+
+**Resultado esperado:** anexo `docs/adr/0002-anexo-spike-blood.md` con evidencia y una de
+tres recomendaciones: **NO GO / esperar a 1.0** (lo más probable para el núcleo),
+**GO periférico** (un módulo aislado concreto) o **GO amplio** (improbable hoy).
+El núcleo criptográfico no se toca durante el spike.
+
+---
+
+## 4. Cola de tareas
+
+### Spike Blood (Fase 0) — 5 sesiones
+
+- [ ] **S1 — Instalar y verificar la toolchain.**
+  - Descargar el instalador oficial de `v0.0.25`, revisarlo y ejecutarlo (previa
+    autorización) para `macos-arm64`; comprobar `blood --version`.
+  - Leer `blood guide` y `blood guide std`; guardar notas en `spikes/blood/NOTAS.md`.
+  - *Hecho cuando:* `blood --version` responde `0.0.25` y hay notas iniciales.
+
+- [ ] **S2 — Primer proyecto Blood aplicado a SELO.**
+  - `blood new` en `spikes/blood/` y probar `check`, `test`, `build`, `run` (medir tiempos
+    y tamaño del binario).
+  - Mini-CLI con `@derive(std.Json)` que modele un `Alias` y un `Grant` de laboratorio
+    (sin cripto real), con tests y un property test.
+  - *Hecho cuando:* el proyecto compila, pasa los tests y ejecuta el CLI.
+
+- [ ] **S3 — Cobertura para SELO.**
+  - Inventario de `std`/paquetes relevantes: CBOR (¿dCBOR?, canonicalización), cripto
+    (Ed25519, X25519, XChaCha20-Poly1305, HKDF-SHA512, HPKE), HTTP/JSON, SQL/Postgres,
+    TLS, CLI, empaquetado.
+  - Probar al menos dos piezas reales (p. ej. `cbor` y `crypto` o `sql`), anotando qué
+    hay, qué falta y qué está sin auditar.
+  - *Hecho cuando:* tabla de cobertura en `NOTAS.md` con fuentes y comandos usados.
+
+- [ ] **S4 — UI nativa y WASM.**
+  - Intentar compilar/ejecutar un ejemplo mínimo de `pkg/ui` (macOS) y, si es viable,
+    compilar a WASM; medir requisitos y esfuerzo.
+  - Comparar con la propuesta Tauri 2 + React para la app de SELO.
+  - *Hecho cuando:* resultado (funciona / no funciona / coste) documentado con evidencia.
+
+- [ ] **S5 — Evaluación y decisión.**
+  - Matriz contra los criterios del ADR-0002 (estabilidad, Windows, cripto/TLS,
+    ecosistema, herramientas, rendimiento, interoperabilidad con Rust).
+  - Redactar `docs/adr/0002-anexo-spike-blood.md`, actualizar ADR-0002, `ROADMAP.md` y
+    este plan; pedirte la decisión GO/NO GO.
+  - *Hecho cuando:* anexo publicado y decisión registrada.
+
+### Después del spike — cierre de Fase 0 (borrador)
+
+- [ ] **S6 — Documentos de comunidad:** `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
+      `SECURITY.md`, `GOVERNANCE.md`.
+- [ ] **S7 — Entorno de desarrollo:** instalar Rust (`rustup`), Node LTS + `pnpm` y
+      prerequisites de Tauri; verificar versiones.
+- [ ] **S8 — Workspace Rust + CI base:** crates vacíos (`selo-core`, `selo-proto`,
+      `selo-relay`, `selo-client`, `selo-cli`), `rust-toolchain.toml`, `deny.toml` y
+      GitHub Actions (`fmt`, `clippy -D warnings`, `test`, `deny`, `audit`).
+- [ ] **S9–S12 — RFC-0001 a RFC-0004** (uno por sesión, en inglés, en `docs/spec/`):
+      identidad/alias; permisos/revocación/canonicalización; sobre/HPKE/adjuntos; API del
+      relay y admisión.
+- [ ] **S13 — Arranque de Fase 1:** scaffold Tauri 2 + React + Vite + TypeScript en
+      `apps/desktop`, CI de UI y primer build de prueba en macOS.
+- [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
+      4 espacios, lector, redacción, alias, permisos, cuarentena, ajustes).
+
+> El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
+> cambiar según lo que decidamos al cerrar cada sesión.
+
+---
+
+## 5. Decisiones abiertas que necesito de ti (cuando toque)
+
+| Tema | Para cuándo | Estado |
+| --- | --- | --- |
+| ¿Autorizas instalar Blood 0.0.25 en tu Mac? | S1 | pendiente |
+| Licencia: ¿Apache-2.0 para todo o AGPL-3.0 solo para relay/app? | antes de contribuciones externas | pendiente |
+| Relay público alpha: ¿lo alojamos nosotros o solo auto-hospedado? | F2–F3 | pendiente |
+| Dedicación (horas/semana) y equipo | para ajustar calendario | pendiente |
+| UI: React (propuesto) o Svelte | inicio F1 | pendiente |
+| Público inicial e idiomas (¿ES/EN desde el prototipo?) | inicio F1 | pendiente |
+
+---
+
+## 6. Registro de sesiones
+
+| Fecha | Sesión | Resultado | Commit |
+| --- | --- | --- | --- |
+| 2026-12-28 | S0 | Plan de trabajo creado y publicado; siguiente: S1 (instalar Blood) | — |

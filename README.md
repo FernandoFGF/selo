@@ -57,6 +57,7 @@ revocar.
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Diseño técnico completo: cripto, objetos, protocolo, relay, app, despliegue. |
 | [`docs/MIGRATION.md`](./docs/MIGRATION.md)       | Plan gradual para migrar desde el correo clásico.                         |
 | [`docs/ROADMAP.md`](./docs/ROADMAP.md)           | Fases, tareas y criterios de salida.                                      |
+| [`docs/WORKPLAN.md`](./docs/WORKPLAN.md)         | Plan de trabajo por sesiones: siguiente tarea, reparto y registro.        |
 | [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md) | Activos, adversarios, amenazas y mitigaciones.                            |
 | [`docs/adr/`](./docs/adr/)                       | Decisiones de arquitectura (SELO, Rust + Tauri vs Blood, pagos fuera, migración). |
 | [`AGENTS.md`](./AGENTS.md)                       | Reglas e invariantes para agentes (OpenCode) y contribuidores.            |
