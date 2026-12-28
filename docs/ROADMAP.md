@@ -1,0 +1,308 @@
+# SELO — Roadmap de ejecución
+
+> Detalle operativo del plan ([`PLAN.md`](./PLAN.md)). Tiempos en semanas (S) o meses (M)
+> para **1 desarrollador a tiempo completo**. Con 2–3 personas, solapar fases y comprimir
+> ~40 %. A tiempo parcial, multiplicar por ~2.
+>
+> Convención: cada tarea es un PR pequeño con tests. Una fase se cierra cuando su
+> **criterio de salida** se cumple de forma demostrable.
+>
+> **Prioridad del producto:** app visual en macOS, Linux y Windows. **Pagos:** fuera de la
+> ruta crítica (track opcional al final).
+
+---
+
+## Fase 0 — Fundaciones · S1–S3
+
+**Objetivo:** repositorio listo, decisiones registradas, especificación v0.1, spike de
+Blood.
+
+- [ ] `git init` y commit inicial con `README.md`, `AGENTS.md`, `manifest.md`, `docs/`,
+      `LICENSE` (Apache-2.0), `.gitignore`; remoto `FernandoFGF/selo`.
+- [ ] Documentos de comunidad: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`,
+      `GOVERNANCE.md` (borradores).
+- [ ] CI (GitHub Actions): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`,
+      `cargo deny check`, `cargo audit`, Vitest del frontend, build Tauri en matriz
+      macOS/Linux/Windows.
+- [ ] ADRs 0001–0004 (ya redactados) revisados y aceptados; plantillas en `docs/adr/`.
+- [ ] `docs/spec/` borradores RFC-0001..0004 en inglés:
+      - RFC-0001 Identidad, dispositivos y alias.
+      - RFC-0002 Permisos, revocaciones y canonicalización (dCBOR, contextos de firma).
+      - RFC-0003 Sobre, HPKE y adjuntos.
+      - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión).
+- [ ] **Spike Blood (timebox 1 semana):** instalar toolchain, prototipo mínimo de UI o
+      herramienta, evaluar plataformas/cripto/paquetes; anexo con resultados al ADR-0002.
+- [ ] `infra/docker-compose.yml` (Postgres + MinIO) y `rust-toolchain.toml`.
+
+**Criterio de salida:** CI verde con workspace vacío; spec v0.1 revisable; anexo del spike
+Blood escrito; decisiones abiertas de §12 de PLAN.md respondidas o registradas.
+
+---
+
+## Fase 1 — Prototipo visual navegable · S2–S5
+
+**Objetivo:** una app Tauri 2 que se abre en macOS, Linux y Windows y permite **ver y
+tocar** el producto con datos simulados (sin cripto ni red todavía).
+
+- [ ] Scaffold Tauri 2 + React + Vite + TypeScript en `apps/desktop`; IPC tipado
+      (`tauri-specta`); lint/format; Vitest.
+- [ ] Diseño visual base: layout, tipografía, modo claro/oscuro, iconografía, ES/EN.
+- [ ] Pantallas con datos simulados:
+  - Onboarding (crear identidad → proteger → kit de recuperación → primer alias).
+  - Bandeja con 4 espacios (Personal, Documentos, Comercial, Cuarentena) y contadores.
+  - Lector de mensaje con insignias de remitente.
+  - Redacción (con permiso / solicitud de contacto).
+  - Alias (lista, crear, etiquetar, copiar, desactivar).
+  - Permisos (lista, uso/cuota, caducidad, revocar, crear por propósito; ejemplo RS
+    compras / ofertas).
+  - Cuarentena (aceptar, bloquear, reportar, eliminar).
+  - Ajustes y Migración (maqueta).
+- [ ] Builds de prueba para macOS, Linux y Windows (aunque no estén firmados todavía).
+- [ ] Sesión de validación de UX con 3–5 personas; lista de fricciones priorizada.
+
+**Criterio de salida:** prototipo instalable que se abre en los tres sistemas; un usuario
+externo completa el flujo "crear alias → crear permiso → ver mensaje en Documentos →
+revocar" con datos de ejemplo sin explicación previa.
+
+---
+
+## Fase 2 — Núcleo SELO · S3–S9
+
+**Objetivo:** `selo-core` completo, verificado con vectores, usable desde una CLI offline.
+
+- [ ] Tipos e IDs (`IdentityId`, `AliasId`, `DeviceId`, `GrantId`, `MessageId`) con prefijos
+      base32; parseo estricto; tests negativos.
+- [ ] Canonicalización dCBOR y contextos de firma `selo/.../v1`.
+- [ ] Semilla raíz, BIP39 (24 palabras), derivación de alias (`HKDF-SHA512`), `DeviceCert`,
+      `AliasPolicy`.
+- [ ] `Grant`: construcción, firma, verificación, vigencia, categoría, restricciones,
+      `grant_id` = hash canónico; tests de manipulación de cada campo.
+- [ ] `Revocation`: firma, verificación, idempotencia.
+- [ ] Attestation de dominio `_selo.<dominio>` (parseo TXT, verificación, solapamiento).
+- [ ] `Envelope`: cabecera clara, cifrado de contenido, envoltura HPKE por dispositivo,
+      firma, apertura; `ContactRequest`.
+- [ ] Respaldo cifrado (Argon2id + XChaCha20-Poly1305) y derivación de claves del almacén.
+- [ ] Property tests (`proptest`) y fuzz targets (`cargo-fuzz`) de todos los parsers.
+- [ ] CLI `selo-dev`: `identity new/restore`, `alias new`, `grant issue/verify`,
+      `envelope seal/open` (offline).
+- [ ] Vectores de prueba congelados en `tests/vectors/`.
+
+**Criterio de salida:** demo local con dos identidades (A emite permiso, B firma y cifra, A
+abre y verifica); manipular cualquier byte relevante falla; vectores congelados.
+
+---
+
+## Fase 3 — Relay MVP (`selod`) · S7–S13
+
+**Objetivo:** relay auto-hospedable que entrega mensajes cifrados y hace cumplir permisos,
+cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
+
+- [ ] Modelo de datos (migraciones `sqlx`): `aliases`, `grants`, `revocations`, `usage`,
+      `challenges`, `messages`, `blobs`.
+- [ ] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
+      temporal, claves de alias y `grantee`.
+- [ ] `POST /v1/aliases` (provisión con código de invitación/límite), `POST/GET policy`,
+      `GET /.well-known/selo`.
+- [ ] `POST /v1/messages`: validaciones (tamaño → firma → permiso → revocación → categoría
+      → cuota → idempotencia), clasificación por categoría, errores tipados.
+- [ ] Admisión `contact_requests`: `POST /admission/challenge` (PoW) + verificación;
+      `grants_only`; tamaño máximo de solicitud.
+- [ ] Contador de cuota atómico por permiso y periodo; `GET /usage`.
+- [ ] `GET /inbox` paginado + `GET /events` (long-poll/SSE).
+- [ ] `POST /grants`, `POST /revocations` (idempotentes, firmados); efecto inmediato.
+- [ ] Blobs: `POST/GET /v1/blobs`, URL opacas, TTL, cuotas, límites.
+- [ ] Retención y borrado (entrega confirmada o TTL); `janitor`.
+- [ ] Rate limiting por IP/clave/alias, límites de cuerpo, timeouts, protección DoS básica.
+- [ ] Logs estructurados sin contenido ni asunto; `/healthz`; métricas Prometheus.
+- [ ] Configuración TOML + entorno; imagen Docker; `docker compose` de demo.
+- [ ] Tests de integración con Postgres real: flujo feliz, permiso caducado/revocado, cuota
+      agotada, categoría incorrecta, replay, PoW inválido/caducado, cuerpo enorme, firma
+      inválida.
+- [ ] Trait `AdmissionProvider` con implementaciones `grants` y `contact_requests` (sin
+      extensiones de pago).
+
+**Criterio de salida:** dos instancias de CLI en máquinas distintas intercambian mensajes
+cifrados a través de `selod`; revocar un permiso bloquea el siguiente envío; una solicitud
+de contacto con PoW llega a Cuarentena y sin PoW se rechaza; guía de auto-hospedaje escrita.
+
+---
+
+## Fase 4 — App de escritorio alpha integrada · S12–S22
+
+**Objetivo:** la app visual de la fase 1 funciona de verdad contra `selod`: identidad real,
+permisos reales, mensajes cifrados reales, sin CLI.
+
+- [ ] `selo-client` en Rust: `IdentityManager`, `Keystore` (Keychain, Credential Manager,
+      Secret Service, fallback passphrase), `LocalStore` SQLite cifrado (SQLCipher),
+      `SyncEngine`, `Outbox`, `RulesEngine`, `GrantManager`.
+- [ ] Conectar el frontend (fase 1) con los comandos Tauri reales; estados de carga/error.
+- [ ] Onboarding real: crear identidad, proteger, kit de recuperación verificado, elegir
+      relay (URL + código), primer alias.
+- [ ] Restauración desde frase de 24 palabras o kit; verificación de que restaura alias.
+- [ ] Bandeja real: sync, descifrado local, 4 espacios, contadores, digest comercial,
+      notificaciones del sistema según espacio.
+- [ ] Lector seguro: render aislado sin JS ni recursos remotos; visor de adjuntos;
+      insignias (contacto, dominio verificado, desconocido, vía puente, correo clásico).
+- [ ] Redacción: permiso existente o nuevo; solicitud de contacto si no hay permiso;
+      estados de envío y errores legibles.
+- [ ] Gestor de alias y gestor de permisos completos (crear por propósito, renovar,
+      revocar, uso/cuota, caducidad, último uso).
+- [ ] Cuarentena: aceptar (categoría → permiso), bloquear, reportar, eliminar.
+- [ ] Ajustes: relay, notificaciones, modo de admisión por alias, idioma ES/EN, exportar
+      datos.
+- [ ] Auto-update firmado; builds reproducibles; instaladores macOS (notarizado), Windows,
+      Linux (AppImage/deb).
+- [ ] Empaquetado de `selod` en Docker y despliegue de un relay de pruebas para el equipo.
+
+**Criterio de salida:** dos personas reales (tú y alguien externo) usan solo la app durante
+una semana: intercambian mensajes, crean dos permisos para una marca de prueba, aceptan una
+solicitud de contacto y revocan un permiso; la app se instala y actualiza en macOS, Linux y
+Windows.
+
+---
+
+## Fase 5 — Alpha privada, hardening y auditoría · S20–S30
+
+**Objetivo:** pasar de "funciona" a "es fiable" con revisión externa.
+
+- [ ] Documentación de usuario (instalación, recuperación, permisos, alias) y guía de
+      operador de relay (despliegue, backups, actualización, TLS).
+- [ ] Auditoría externa de protocolo y criptografía (15–40 k€ orientativos).
+- [ ] Pentest de relay y app de escritorio (8–20 k€ orientativos).
+- [ ] Bug bounty / divulgación responsable con alcance y recompensas definidos.
+- [ ] Fuzzing continuo, `cargo-vet`, SBOM por release, builds reproducibles.
+- [ ] Telemetría opt-in mínima (sin contenido) para las métricas de `PLAN.md` §10.
+- [ ] Corregir hallazgos; publicar informe resumido y changelog de seguridad.
+- [ ] Alpha privada con 20–50 usuarios (comunidad de privacidad, conocidos, algún relay
+      auto-hospedado por terceros); canal de feedback y triaje semanal.
+
+**Criterio de salida:** cero hallazgos críticos/altos abiertos; informe publicado; alpha
+operativa con usuarios reales y sin incidencias bloqueantes durante 2 semanas.
+
+---
+
+## Fase 6 — Migración desde email · S24–S38
+
+**Objetivo:** que una persona pueda pasar de su correo clásico a SELO sin perder nada y a su
+ritmo. Detalle en [`MIGRATION.md`](./MIGRATION.md).
+
+### 6A — Importador local e invitaciones · S24–S29
+
+- [ ] Conectores de lectura: IMAP genérico, Gmail (OAuth), Microsoft Graph (OAuth),
+      `mbox`/`.eml`; credenciales en keystore; solo lectura por defecto.
+- [ ] Sincronización y almacén local de lo importado; insignia "correo clásico".
+- [ ] Clasificación automática: contactos → Personal; facturas/recibos → Documentos;
+      newsletters → Comercial; resto → Cuarentena (sección Correo clásico).
+- [ ] Render aislado también para HTML importado; adjuntos en visor aislado.
+- [ ] Envío opcional desde la cuenta clásica (SMTP) marcado como "enviado desde correo
+      clásico".
+- [ ] Invitaciones: correo clásico con enlace de un solo uso (14 días) + servicio de
+      enlace mínimo (página de invitación / `selo://invite/<token>`).
+- [ ] Límites anti-abuso de invitaciones y reporte.
+
+**Criterio de salida:** usuario con Gmail/Outlook/IMAP ve su correo clasificado en la app
+sin que ningún dato salga del dispositivo; puede invitar a un contacto clásico y este
+completa la invitación.
+
+### 6B — Puente SMTP (`selo-bridge`) · S29–S35
+
+- [ ] Recepción SMTP (TLS, límites, SPF/DKIM/DMARC) y conversión a sobre SELO con
+      `provenance = legacy_bridge`; cifrado para los dispositivos del destinatario.
+- [ ] Admisión en Cuarentena por defecto; rechazo si el alias es `grants_only`.
+- [ ] Permiso delegado (`grantee.kind = "bridge"` + lista blanca de remitentes clásicos):
+      `POST /legacy-allowlist` en `selod`, verificación en el puente.
+- [ ] Ventana de respuesta para conversaciones iniciadas por el usuario SELO.
+- [ ] Salida SMTP: dirección de puente opaca por alias, DKIM/SPF del puente, pie opcional.
+- [ ] Rate limits, límites de tamaño, cuarentena TTL, guía de registro MX y vuelta atrás.
+- [ ] Pruebas E2E con Postfix/docker-mailserver y un dominio de prueba.
+
+**Criterio de salida:** un correo enviado desde una cuenta clásica a una dirección de
+puente llega a Cuarentena en la app como "vía puente"; con lista blanca explícita llega a
+Documentos; una respuesta a un envío SELO→clásico vuelve a la conversación; todo reproducible
+con la guía de despliegue.
+
+### 6C — Asistente de migración · S32–S38
+
+- [ ] Panel de progreso: % de correo SELO vs. legacy; remitentes pendientes; dependencia
+      del buzón antiguo.
+- [ ] Análisis de remitentes frecuentes y propuesta de alias/permisos con un clic.
+- [ ] Checklist de servicios migrados y recordatorios.
+- [ ] Aviso opcional de nueva dirección (respuesta automática desde el buzón antiguo si el
+      usuario lo activa).
+- [ ] Sugerencia de apagado del puente cuando el progreso lo indique (nunca automático).
+
+**Criterio de salida:** usuario de prueba recorre los niveles 1 → 4 de `MIGRATION.md` §3
+guiado por la app; el panel refleja el progreso real; retirar el puente deja la app
+funcionando solo con SELO.
+
+---
+
+## Fase 7 — Federación, multi-dispositivo y v1.0 · M9–M16
+
+**Objetivo:** SELO deja de ser un relay aislado por usuario y se prepara para ser un estándar
+abierto creíble.
+
+- [ ] Multi-dispositivo: certificados de dispositivo, lista de dispositivos, revocación,
+      sincronización de sobres y de estado de permisos/revocaciones, recuperación de
+      historial.
+- [ ] Federación relay↔relay: descubrimiento (`/.well-known/selo`), autenticación entre
+      relays (TLS + firma), entrega, reintentos, revocaciones, rate limits, reputación y
+      listas locales.
+- [ ] Suite de conformidad pública (vectores + pruebas de interoperabilidad) y segunda
+      implementación mínima que la pase.
+- [ ] Directorio/registro de marcas con attestation de dominio; flujo de solicitud de
+      permiso marca → usuario (`PermissionRequest`).
+- [ ] Congelar especificación 1.0 (RFCs numerados, changelog, guía de implementación).
+- [ ] Localización ES/EN completa, accesibilidad básica, onboarding pulido.
+- [ ] Relay público gestionado (si se decide): modelo de financiación, texto legal,
+      privacidad, política de abuso, revisión legal.
+- [ ] Programa de contribuidores, gobernanza compartida, `GOVERNANCE.md` activo.
+
+**Criterio de salida:** v1.0 etiquetada, firmada y auditada; usuario en relay A escribe a
+usuario en relay B; app de escritorio en macOS/Linux/Windows con sync multi-dispositivo;
+spec 1.0 publicada; ≥ 2 relays independientes operativos.
+
+---
+
+## Track opcional — Extensión de postage (fuera de la ruta crítica)
+
+No está en la app oficial ni bloquea v1.0 (ADR-0003). Se activa si hay interés o
+contribuidores:
+
+- [ ] RFC-0005 `selo.ext.postage/v1` (cotización, prueba ligada a mensaje, canje, `402`).
+- [ ] Trait `AdmissionProvider` estable en `selod` + documentación para extensiones.
+- [ ] Crate/repositorio separado con adaptadores (p. ej. PoW de pago, Cashu, Lightning) y
+      cliente de pagos independiente.
+- [ ] Modelo de amenazas específico (doble gasto, correlación del pagador, custodia).
+
+---
+
+## Resumen visual
+
+```
+S:  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38
+F0  ████████
+F1     ████████████
+F2        ████████████████████
+F3                    ████████████████████
+F4                          ████████████████████████████████
+F5                                              ████████████████████████████
+F6 (6A/6B/6C)                                                ██████████████████████████████████
+F7 (M9–M16)     ......................................................................................
+```
+
+Hitos go/no-go:
+
+- **G1 (fin F3):** ¿el protocolo resuelve entrega, permisos, revocación y cuarentena sin
+  agujeros evidentes?
+- **G2 (fin F4):** ¿usuarios reales usan la app visual con fricción aceptable?
+- **G3 (fin F5):** ¿pasa auditoría y hay demanda/financiación para fases 6–7?
+- **G4 (fin F6):** ¿la migración desde email funciona sin reintroducir spam?
+
+## Registro de cambios
+
+- **v0.3 (dic 2026):** renombrado a SELO; pagos fuera de la ruta crítica; prioridad a la app
+  visual de escritorio; añadidas fases de prototipo visual y migración desde email; spike
+  de Blood.
+- **v0.2 (dic 2026):** versión inicial "EMAIL V2".
+
