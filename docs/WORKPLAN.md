@@ -40,7 +40,11 @@
 
 - Apple M4, macOS 26.5.1, Xcode Command Line Tools 21.0.0, Python 3.14.
 - **Instalado:** Blood 0.0.25 en `~/.blood` (solo para el spike, ya cerrado).
-  **No instalados todavía:** Rust (`rustc`/`cargo`), Node/pnpm. `brew` sí está.
+  **Instalado:** Rust estable **1.101.0** vía rustup en `~/.cargo`/`~/.rustup`, sin
+  modificar el perfil (usar `. "$HOME/.cargo/env"`). **No instalados todavía:** Node/pnpm.
+  `brew` sí está. Nota: en mi shell, `rustup` no valida el certificado de
+  `static.rust-lang.org` a través del proxy DoH; se instaló desde un espejo HTTP local
+  con los hashes del canal verificados. Si un `rustup update` falla por TLS, repetir eso.
 - Red del agente: el DNS directo no funciona en mi shell; uso un proxy DoH local temporal
   (1.1.1.1) para `git`, descargas y API de GitHub. No cambia la configuración del sistema.
 
@@ -118,8 +122,10 @@ El núcleo criptográfico no se toca durante el spike.
 
 - [ ] **S6 — Documentos de comunidad:** `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
       `SECURITY.md`, `GOVERNANCE.md`.
-- [ ] **S7 — Entorno de desarrollo (siguiente; se adelanta a S6 tras cerrar el spike):**
-      instalar Rust (`rustup`), Node LTS + `pnpm` y prerequisites de Tauri; verificar versiones.
+- [ ] **S7 — Entorno de desarrollo** (en curso; se adelantó a S6 tras cerrar el spike):
+  - [x] Rust 1.101.0 estable instalado con rustup (`--no-modify-path`) y verificado:
+    `rustc`, `cargo`, `rustfmt`, `clippy` y un proyecto hola mundo (`cargo run`, `fmt --check`).
+  - [ ] Node LTS + `pnpm` y prerequisites de Tauri; verificar versiones. ← siguiente
 - [ ] **S8 — Workspace Rust + CI base:** crates vacíos (`selo-core`, `selo-proto`,
       `selo-relay`, `selo-client`, `selo-cli`), `rust-toolchain.toml`, `deny.toml` y
       GitHub Actions (`fmt`, `clippy -D warnings`, `test`, `deny`, `audit`).
@@ -157,4 +163,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S1 | Blood 0.0.25 instalado en `~/.blood` y verificado; notas en `spikes/blood/NOTAS.md`; siguiente: S2 (primer proyecto) | `6584d1c` |
 | 2026-12-28 | S2 | Mini-CLI `selo-lab` creado en `spikes/blood/selo-lab/` (JSON, subcomandos, 9 tests, propiedad); siguiente: S3 (cobertura) | `01c8323` |
 | 2026-12-28 | S3 | Inventario de cobertura y `coverage-lab` (CBOR CDE + vectores cripto RFC; 11 tests); faltan HPKE/XChaCha20/BIP39/dCBOR; siguiente: S4 (UI/WASM) | `cfec8da` |
-| 2026-12-28 | S5 | Spike cerrado: S4 cancelada y decisión **NO GO** para Blood (anexo ADR-0002); se pasa a Rust; siguiente: S7 (entorno Rust) | — |
+| 2026-12-28 | S5 | Spike cerrado: S4 cancelada y decisión **NO GO** para Blood (anexo ADR-0002); se pasa a Rust; siguiente: S7 (entorno Rust) | `c0c56a9` |
+| 2026-12-28 | S7 | Rust 1.101.0 instalado con rustup y verificado (hola mundo en verde); siguiente: Node LTS + pnpm (pedir autorización) | — |
