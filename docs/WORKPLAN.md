@@ -144,9 +144,15 @@ El núcleo criptográfico no se toca durante el spike.
     (advisories/bans/licenses/sources) y `cargo audit` sin vulnerabilidades (0 deps).
   - *Hecho cuando:* workspace vacío compila y la CI base está definida. ✅ (La primera
     corrida de GitHub Actions se confirma tras el push.)
-- [ ] **S9–S12 — RFC-0001 a RFC-0004** ← siguiente S9 (uno por sesión, en inglés, en `docs/spec/`):
-      identidad/alias; permisos/revocación/canonicalización; sobre/HPKE/adjuntos; API del
-      relay y admisión.
+- [x] **S9 — RFC-0001 Identidad, dispositivos y alias.** (2026-12-28, borrador en inglés)
+  - [x] [`docs/spec/0001-identity-devices-and-aliases.md`](./spec/0001-identity-devices-and-aliases.md):
+    semilla raíz/BIP39, derivación HKDF-SHA512 por alias, direcciones base32, objetos
+    firmados `DeviceCert` y `AliasPolicy` con campos exactos, descubrimiento, rotación,
+    recuperación, vectores requeridos y preguntas abiertas.
+  - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
+
+- [ ] **S10–S12 — RFC-0002 a RFC-0004** ← siguiente S10 (uno por sesión, en inglés, en `docs/spec/`):
+      permisos/revocación/canonicalización (dCBOR); sobre/HPKE/adjuntos; API del relay y admisión.
 - [ ] **S13 — Arranque de Fase 1:** scaffold Tauri 2 + React + Vite + TypeScript en
       `apps/desktop`, CI de UI y primer build de prueba en macOS.
 - [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
@@ -181,4 +187,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S5 | Spike cerrado: S4 cancelada y decisión **NO GO** para Blood (anexo ADR-0002); se pasa a Rust; siguiente: S7 (entorno Rust) | `c0c56a9` |
 | 2026-12-28 | S7 | Rust 1.101.0 instalado con rustup y verificado (hola mundo en verde); siguiente: Node LTS + pnpm (pedir autorización) | `2ecc9e3` |
 | 2026-12-28 | S7 | Node LTS v26.15.1 + pnpm 12.31.0 instalados en `~/.local/node` y verificados; **S7 cerrada**; siguiente: S8 (workspace Rust + CI) | `bf527d2` |
-| 2026-12-28 | S8 | Workspace Rust creado (5 crates vacías, toolchain 1.101.0, `deny.toml`, CI); fmt/clippy/test/deny/audit en verde en local; siguiente: S9 (RFC-0001) | — |
+| 2026-12-28 | S8 | Workspace Rust creado (5 crates vacías, toolchain 1.101.0, `deny.toml`, CI); fmt/clippy/test/deny/audit en verde en local; siguiente: S9 (RFC-0001) | `bb54fe5` |
+| 2026-12-28 | S9 | RFC-0001 (identidad, dispositivos y alias) redactado como borrador en `docs/spec/`; siguiente: S10 (RFC-0002, dCBOR/permisos) | — |

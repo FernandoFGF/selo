@@ -6,12 +6,12 @@ anterior.
 
 ## Estado
 
-Todavía no hay ningún RFC redactado. Borradores previstos (fase 0 del roadmap, ver
+RFC-0001 está redactado como borrador (2026-12-28). Resto de borradores previstos (fase 0 del roadmap, ver
 [`../ROADMAP.md`](../ROADMAP.md)):
 
 | RFC | Título previsto | Contenido |
 | --- | --- | --- |
-| RFC-0001 | Identidad, dispositivos y alias | Semilla raíz, BIP39, derivación de claves de alias, `DeviceCert`, `AliasPolicy`, direcciones y descubrimiento |
+| RFC-0001 | [Identity, Devices and Aliases](./0001-identity-devices-and-aliases.md) (borrador) | Semilla raíz, BIP39, derivación de claves de alias, `DeviceCert`, `AliasPolicy`, direcciones y descubrimiento |
 | RFC-0002 | Permisos, revocaciones y canonicalización | dCBOR, contextos de firma, `Grant`, `Revocation`, attestation DNS `_selo.<dominio>`, permisos delegados a puente |
 | RFC-0003 | Sobre, cifrado y adjuntos | Cabecera clara, HPKE (RFC 9180), XChaCha20-Poly1305, payload, blobs, procedencia legacy |
 | RFC-0004 | API del relay y admisión | Endpoints, autenticación RFC 9421, errores, `grants_only`, `contact_requests` (PoW), interfaz de extensión |
