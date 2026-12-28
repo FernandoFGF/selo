@@ -29,7 +29,7 @@ Blood.
       - RFC-0001 Identidad, dispositivos y alias (borrador ✅ S9).
       - RFC-0002 Permisos, revocaciones y canonicalización (dCBOR, contextos de firma) (borrador ✅ S10).
       - RFC-0003 Sobre, HPKE y adjuntos (borrador ✅ S11).
-      - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión).
+      - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión) (borrador ✅ S12).
 - [x] **Spike Blood (cerrado 2026-12-28):** toolchain (✅ S1), mini-CLI `selo-lab` (✅ S2) e
       inventario `coverage-lab` —CBOR CDE (no dCBOR) y vectores cripto; faltan HPKE,
       XChaCha20-Poly1305, BIP39 y dCBOR, y la cripto/TLS no está auditada— (✅ S3); UI/WASM

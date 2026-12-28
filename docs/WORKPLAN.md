@@ -165,10 +165,15 @@ El núcleo criptográfico no se toca durante el spike.
     blobs cifrados con claves en el payload, clasificación y retención, vectores requeridos.
   - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
 
-- [ ] **S12 — RFC-0004 API del relay y admisión** ← siguiente (en inglés, en `docs/spec/`):
-      endpoints, autenticación RFC 9421, errores tipados, `grants_only`/`contact_requests`
-      (PoW) e interfaz de extensión.
-- [ ] **S13 — Arranque de Fase 1:** scaffold Tauri 2 + React + Vite + TypeScript en
+- [x] **S12 — RFC-0004 API del relay y admisión.** (2026-12-28, borrador en inglés)
+  - [x] [`docs/spec/0004-relay-api-and-admission.md`](./spec/0004-relay-api-and-admission.md):
+    endpoints v1 completos, perfil RFC 9421 (roles OwnerAlias/OwnerDevice/Grantee,
+    nonces y frescura), pipeline de entrega con idempotencia y cupo atómico, retos PoW
+    de uso único, interfaz `AdmissionProvider` y extensión sin dinero en el relay de
+    referencia, ciclo de vida/TTL, tabla de errores tipados y vectores requeridos.
+  - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
+    **RFC-0001..0004 redactados** (queda el opcional RFC-0005 de postage, fuera de la app oficial).
+- [ ] **S13 — Arranque de Fase 1:** ← siguiente: scaffold Tauri 2 + React + Vite + TypeScript en
       `apps/desktop`, CI de UI y primer build de prueba en macOS.
 - [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
       4 espacios, lector, redacción, alias, permisos, cuarentena, ajustes).
@@ -205,4 +210,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S8 | Workspace Rust creado (5 crates vacías, toolchain 1.101.0, `deny.toml`, CI); fmt/clippy/test/deny/audit en verde en local; siguiente: S9 (RFC-0001) | `bb54fe5` |
 | 2026-12-28 | S9 | RFC-0001 (identidad, dispositivos y alias) redactado como borrador en `docs/spec/`; siguiente: S10 (RFC-0002, dCBOR/permisos) | `647ac28` |
 | 2026-12-28 | S10 | RFC-0002 (perfil dCBOR v1, `Grant`/`Revocation`, DNS `_selo`) redactado como borrador; siguiente: S11 (RFC-0003, sobre/HPKE) | `86c24f9` |
-| 2026-12-28 | S11 | RFC-0003 (sobre, HPKE por dispositivo, payload, blobs y procedencia legacy) redactado como borrador; siguiente: S12 (RFC-0004, API del relay) | — |
+| 2026-12-28 | S11 | RFC-0003 (sobre, HPKE por dispositivo, payload, blobs y procedencia legacy) redactado como borrador; siguiente: S12 (RFC-0004, API del relay) | `d319b2a` |
+| 2026-12-28 | S12 | RFC-0004 (API del relay, RFC 9421, PoW, extensión de admisión) redactado como borrador — **spec base completa (0001–0004)**; siguiente: S13 (scaffold Tauri, Fase 1) | — |
