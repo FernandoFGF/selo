@@ -1,0 +1,280 @@
+/// SELO Blood spike: coverage checks for serialization and crypto primitives.
+///
+/// This is not protocol code. It exercises the Blood `cbor` package and the
+/// standard crypto primitives SELO needs, against published test vectors, and
+/// records where Blood stops short of the SELO profile (dCBOR, HPKE, XChaCha20).
+namespace coverage_lab
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("coverage_lab: run `blood test` for the coverage vectors\n")?
+}
+
+priv fn hex_bytes(s: str) -> Vec<u8> fails { std.Malformed } {
+    std.enc.hex_decode_vec(s)?
+}
+
+priv fn hex32(s: str) -> [u8; 32] fails { std.Malformed } {
+    let v = std.enc.hex_decode_vec(s)?
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0u64..32u64 {
+        out[i] = v[i]
+    }
+    out
+}
+
+priv fn hex64(s: str) -> [u8; 64] fails { std.Malformed } {
+    let v = std.enc.hex_decode_vec(s)?
+    let out: [u8; 64] = [0u8; 64]
+    for i in 0u64..64u64 {
+        out[i] = v[i]
+    }
+    out
+}
+
+priv fn hex12(s: str) -> [u8; 12] fails { std.Malformed } {
+    let v = std.enc.hex_decode_vec(s)?
+    let out: [u8; 12] = [0u8; 12]
+    for i in 0u64..12u64 {
+        out[i] = v[i]
+    }
+    out
+}
+
+priv fn hex10(s: str) -> [u8; 10] fails { std.Malformed } {
+    let v = std.enc.hex_decode_vec(s)?
+    let out: [u8; 10] = [0u8; 10]
+    for i in 0u64..10u64 {
+        out[i] = v[i]
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// CBOR: RFC 8949 Section 4.2 Core Deterministic Encoding (Blood `cbor` package)
+// ---------------------------------------------------------------------------
+
+test "CBOR deterministic encoding sorts map keys bytewise and round-trips" {
+    let entries: Vec<cbor.MapEntry> = Vec.new<cbor.MapEntry>()
+    entries.push(cbor.MapEntry { key: .Text { v: "bb" }, value: .Unsigned { v: 4u64 } })
+    entries.push(cbor.MapEntry { key: .Text { v: "a" }, value: .Unsigned { v: 0u64 } })
+    entries.push(cbor.MapEntry { key: .Text { v: "c" }, value: .Unsigned { v: 2u64 } })
+    entries.push(cbor.MapEntry { key: .Text { v: "aa" }, value: .Unsigned { v: 3u64 } })
+    entries.push(cbor.MapEntry { key: .Text { v: "b" }, value: .Unsigned { v: 1u64 } })
+    let value: cbor.Value = .Map { entries }
+
+    let deterministic = cbor.encode_deterministic(value)?
+    // Keys sort as a, b, c, aa, bb (encoded-key bytewise order, RFC 8949 4.2.1).
+    assert std.enc.hex_str(deterministic.view_of()) == "a56161006162016163026261610362626204"
+    cbor.validate(deterministic.view_of(), cbor.Options.deterministic())?
+
+    let back = cbor.decode_deterministic(deterministic.view_of())?
+    let again = cbor.encode_deterministic(back)?
+    assert std.bytes.eq(deterministic.view_of(), again.view_of())
+}
+
+test "CBOR non-deterministic encoding preserves order and deterministic decoding rejects it" {
+    let entries: Vec<cbor.MapEntry> = Vec.new<cbor.MapEntry>()
+    entries.push(cbor.MapEntry { key: .Text { v: "bb" }, value: .Unsigned { v: 1u64 } })
+    entries.push(cbor.MapEntry { key: .Text { v: "a" }, value: .Unsigned { v: 2u64 } })
+    let unsorted = cbor.encode(.Map { entries })? // "preserving map order"
+    assert std.enc.hex_str(unsorted.view_of()) == "a262626201616102"
+
+    // Standard CBOR accepts it; the RFC 8949 4.2 policy rejects unsorted keys.
+    cbor.validate(unsorted.view_of(), cbor.Options.standard())?
+    let rejected: bool = try {
+        cbor.validate(unsorted.view_of(), cbor.Options.deterministic())?
+        false
+    } catch {
+        cbor.Error { fault: .UnsortedMapKeys, .. } => true,
+        cbor.Error { .. } => false,
+    }
+    assert rejected
+}
+
+test "CBOR deterministic validation enforces minimal integers and definite lengths" {
+    // 0x18 0x05 is uint 5 in non-minimal two-byte form.
+    let non_minimal: [u8] = [0x18u8, 0x05u8]
+    let rejected_int: bool = try {
+        cbor.validate(non_minimal, cbor.Options.deterministic())?
+        false
+    } catch {
+        cbor.Error { fault: .NonCanonicalInteger, .. } => true,
+        cbor.Error { .. } => false,
+    }
+    assert rejected_int
+    cbor.validate(non_minimal, cbor.Options.standard())?
+    let standard_value = cbor.decode_with(non_minimal, cbor.Options.standard())?
+    assert standard_value == cbor.Value.Unsigned { v: 5u64 }
+
+    // Indefinite-length array [1, 2, 3] is legal CBOR but not deterministic CBOR.
+    let indefinite: [u8] = [0x9fu8, 0x01u8, 0x02u8, 0x03u8, 0xffu8]
+    let rejected_indef: bool = try {
+        cbor.validate(indefinite, cbor.Options.deterministic())?
+        false
+    } catch {
+        cbor.Error { fault: .IndefiniteNotAllowed, .. } => true,
+        cbor.Error { .. } => false,
+    }
+    assert rejected_indef
+    cbor.validate(indefinite, cbor.Options.standard())?
+
+    // Invalid UTF-8 in a text string is rejected under both policies.
+    let bad_utf8: [u8] = [0x61u8, 0xffu8]
+    let rejected_utf8: bool = try {
+        cbor.validate(bad_utf8, cbor.Options.standard())?
+        false
+    } catch {
+        cbor.Error { fault: .InvalidUtf8, .. } => true,
+        cbor.Error { .. } => false,
+    }
+    assert rejected_utf8
+}
+
+test "CBOR deterministic encoding prefers minimal float widths and canonical NaN" {
+    let one = cbor.encode_deterministic(.Float { v: 1.0 })?
+    assert std.enc.hex_str(one.view_of()) == "f93c00"
+    let one_half = cbor.encode_deterministic(.Float { v: 1.5 })?
+    assert std.enc.hex_str(one_half.view_of()) == "f93e00"
+    let pi = cbor.encode_deterministic(.Float { v: 3.141592653589793 })? // pi is f64
+    assert std.enc.hex_str(pi.view_of()) == "fb400921fb54442d18"
+    let nan_bits: u64 = 0x7ff8_0000_0000_0000u64
+    let nan = cbor.encode_deterministic(.Float { v: std.f64.from_bits(nan_bits) })?
+    assert std.enc.hex_str(nan.view_of()) == "f97e00"
+}
+
+test "Blood cbor is RFC 8949 CDE but NOT the dCBOR profile" {
+    // dCBOR (draft-mcnally-deterministic-cbor-12) numeric reduction would encode
+    // 1.0 and 42.0 as integers 0x01 / 0x182a, not as floats.
+    let one = cbor.encode_deterministic(.Float { v: 1.0 })?
+    assert std.enc.hex_str(one.view_of()) == "f93c00"
+    let forty_two = cbor.encode_deterministic(.Float { v: 42.0 })?
+    assert std.enc.hex_str(forty_two.view_of()) == "f95140"
+    // dCBOR rejects 0xf94a00 (12.0); Blood cbor accepts it as deterministic.
+    let twelve_float: [u8] = [0xf9u8, 0x4au8, 0x00u8]
+    cbor.validate(twelve_float, cbor.Options.deterministic())?
+    // dCBOR rejects undefined (0xf7) and other simple values; Blood cbor accepts them.
+    let undefined_value: [u8] = [0xf7u8]
+    cbor.validate(undefined_value, cbor.Options.deterministic())?
+    // dCBOR requires NFC-normalized text; Blood cbor only checks UTF-8:
+    // "e" + U+0301 (decomposed) is accepted deterministic text.
+    let decomposed_e_acute: [u8] = [0x63u8, 0x65u8, 0xccu8, 0x81u8]
+    cbor.validate(decomposed_e_acute, cbor.Options.deterministic())?
+}
+
+// ---------------------------------------------------------------------------
+// Crypto: std.crypto primitives against published vectors
+// ---------------------------------------------------------------------------
+
+test "SHA-256 and SHA-512 match FIPS 180-4 abc vectors" {
+    let abc = std.bytes.of_str("abc")
+    assert std.enc.hex_str(std.crypto.sha256(abc.view_of())) ==
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert std.enc.hex_str(std.crypto.sha512(abc.view_of())) ==
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+}
+
+test "Ed25519 matches RFC 8032 section 7.1 test 1" {
+    let seed = hex32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")?
+    let want_pub = hex32("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")?
+    let want_sig = hex64("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")?
+    let message: [u8] = []
+
+    let pubkey = std.crypto.ed25519_public(seed)
+    assert pubkey == want_pub
+    let sig = std.crypto.ed25519_sign_bytes(seed, message)
+    assert sig == want_sig
+    assert std.crypto.ed25519_verify_bytes(pubkey, message, sig) == .Valid
+
+    let tampered: [u8] = [0x01u8]
+    assert std.crypto.ed25519_verify_bytes(pubkey, tampered, sig) == .Invalid
+}
+
+test "X25519 matches RFC 7748 section 6.1" {
+    let alice_priv = hex32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")?
+    let alice_pub = hex32("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")?
+    let bob_priv = hex32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")?
+    let bob_pub = hex32("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")?
+    let want_shared = hex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")?
+
+    assert std.crypto.x25519_public(alice_priv) == alice_pub
+    assert std.crypto.x25519_public(bob_priv) == bob_pub
+    assert std.crypto.x25519_shared(alice_priv, bob_pub)? == want_shared
+    assert std.crypto.x25519_shared(bob_priv, alice_pub)? == want_shared
+
+    // RFC 7748 6.1: all-zero peer output must fail as a low-order point.
+    let low_order: [u8; 32] = [0u8; 32]
+    let rejected: bool = try {
+        let _ = std.crypto.x25519_shared(alice_priv, low_order)?
+        false
+    } catch {
+        std.crypto.X25519Error.LowOrderPoint => true,
+    }
+    assert rejected
+}
+
+test "HKDF-SHA512 extract/expand matches a Python hashlib reference vector" {
+    // Same RFC 5869-style input as std's own SHA-512 test; expected values were
+    // cross-checked with Python hashlib/hmac.
+    let ikm = Vec.filled(22u64, 0x0bu8)
+    let salt = hex_bytes("000102030405060708090a0b")?
+    let info = hex_bytes("f0f1f2f3f4f5f6f7f8f9")?
+    let prk = std.crypto.hkdf_sha512_extract(salt.view_of(), ikm.view_of())
+    assert std.enc.hex_str(prk) ==
+        "665799823737ded04a88e47e54a5890bb2c3d247c7a4254a8e61350723590a26c36238127d8661b88cf80ef802d57e2f7cebcf1e00e083848be19929c61b4237"
+    let okm = std.crypto.hkdf_sha512_expand(prk, info.view_of(), 42u64)?
+    assert std.enc.hex_str(okm.view_of()) ==
+        "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"
+}
+
+test "ChaCha20-Poly1305 matches RFC 8439 section 2.8.2" {
+    let key = hex32("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")?
+    let nonce = hex12("070000004041424344454647")?
+    let aad = hex_bytes("50515253c0c1c2c3c4c5c6c7")?
+    let plain = std.bytes.of_str(
+        "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.",
+    )
+    let want_sealed = "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
+
+    let sealed = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_seal(key, nonce, aad.view_of(), plain.view_of(), mut sealed)?
+    assert std.enc.hex_str(sealed.view_of()) == want_sealed
+
+    let opened = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_open(key, nonce, aad.view_of(), sealed.view_of(), mut opened)?
+    assert std.bytes.eq(opened.view_of(), plain.view_of())
+
+    // Flip one bit of the tag: opening must fail with BadTag.
+    let tampered: Vec<u8> = Vec.new<u8>()
+    for i in 0u64..sealed.len() {
+        tampered.push(sealed.byte(i))
+    }
+    let last = tampered.len() - 1u64
+    tampered[last] = tampered[last] ^ 0x01u8
+    let rejected_plain = std.bytes.Bytes.new()
+    let rejected: bool = try {
+        std.crypto.chacha20_poly1305_open(key, nonce, aad.view_of(), tampered.view_of(), mut rejected_plain)?
+        false
+    } catch {
+        std.crypto.AeadOpenError.BadTag => true,
+        std.crypto.AeadOpenError.InputTooLong => false,
+    }
+    assert rejected
+    assert rejected_plain.len() == 0u64
+}
+
+test "Argon2id matches RFC 9106 section 5.3" {
+    let password: [u8; 32] = [0x01u8; 32]
+    let salt: [u8; 16] = [0x02u8; 16]
+    let secret: [u8; 8] = [0x03u8; 8]
+    let ad: [u8; 12] = [0x04u8; 12]
+    let params = std.crypto.Argon2Params {
+        mem_kib: 32u32,
+        iterations: 3u32,
+        parallelism: 4u32,
+        variant: .Argon2id,
+    }
+    let tag: [u8; 32] = [0u8; 32]
+    std.crypto.argon2_into(password, salt, secret, ad, params, mut tag)?
+    assert std.enc.hex_str(tag) ==
+        "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+}

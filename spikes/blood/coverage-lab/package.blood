@@ -1,0 +1,6 @@
+Package {
+    name: "coverage_lab"
+    version: "0.1.0"
+    entry: "coverage_lab.main"
+    deps: [Dep { name: "cbor", source: .Blood }]
+}
