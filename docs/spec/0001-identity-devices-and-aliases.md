@@ -69,7 +69,7 @@ objects; day-to-day signing uses alias and device keys.
 For an alias with raw 16-byte `alias_id`:
 
 ```
-salt       = ASCII("selo/alias/v1") || alias_id        (14 + 16 = 30 bytes)
+salt       = ASCII("selo/alias/v1") || alias_id        (13 + 16 = 29 bytes)
 prk        = HKDF-Extract(SHA-512, salt, root_seed)
 okm        = HKDF-Expand(SHA-512, prk, info = "", L = 64)
 sign_seed  = okm[0..32]      (Ed25519 secret seed of the alias)

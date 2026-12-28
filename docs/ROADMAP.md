@@ -27,7 +27,7 @@ Blood.
 - [ ] ADRs 0001–0004 (ya redactados) revisados y aceptados; plantillas en `docs/adr/`.
 - [ ] `docs/spec/` borradores RFC-0001..0004 en inglés:
       - RFC-0001 Identidad, dispositivos y alias (borrador ✅ S9).
-      - RFC-0002 Permisos, revocaciones y canonicalización (dCBOR, contextos de firma).
+      - RFC-0002 Permisos, revocaciones y canonicalización (dCBOR, contextos de firma) (borrador ✅ S10).
       - RFC-0003 Sobre, HPKE y adjuntos.
       - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión).
 - [x] **Spike Blood (cerrado 2026-12-28):** toolchain (✅ S1), mini-CLI `selo-lab` (✅ S2) e

@@ -151,8 +151,15 @@ El núcleo criptográfico no se toca durante el spike.
     recuperación, vectores requeridos y preguntas abiertas.
   - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
 
-- [ ] **S10–S12 — RFC-0002 a RFC-0004** ← siguiente S10 (uno por sesión, en inglés, en `docs/spec/`):
-      permisos/revocación/canonicalización (dCBOR); sobre/HPKE/adjuntos; API del relay y admisión.
+- [x] **S10 — RFC-0002 Permisos, revocaciones y canonicalización.** (2026-12-28, borrador en inglés)
+  - [x] [`docs/spec/0002-permissions-revocations-and-canonicalization.md`](./spec/0002-permissions-revocations-and-canonicalization.md):
+    perfil dCBOR v1 (CDE + restricciones dCBOR, validación por re-codificación), contextos
+    de firma, `Grant` con cupo/rate/validación, atestación DNS `_selo`, delegación a
+    puente, `Revocation`, códigos de error y vectores requeridos.
+  - *Hecho cuando:* borrador publicado e indexado en `docs/spec/README.md`. ✅
+
+- [ ] **S11–S12 — RFC-0003 a RFC-0004** ← siguiente S11 (uno por sesión, en inglés, en `docs/spec/`):
+      sobre/HPKE/adjuntos; API del relay y admisión.
 - [ ] **S13 — Arranque de Fase 1:** scaffold Tauri 2 + React + Vite + TypeScript en
       `apps/desktop`, CI de UI y primer build de prueba en macOS.
 - [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
@@ -188,4 +195,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S7 | Rust 1.101.0 instalado con rustup y verificado (hola mundo en verde); siguiente: Node LTS + pnpm (pedir autorización) | `2ecc9e3` |
 | 2026-12-28 | S7 | Node LTS v26.15.1 + pnpm 12.31.0 instalados en `~/.local/node` y verificados; **S7 cerrada**; siguiente: S8 (workspace Rust + CI) | `bf527d2` |
 | 2026-12-28 | S8 | Workspace Rust creado (5 crates vacías, toolchain 1.101.0, `deny.toml`, CI); fmt/clippy/test/deny/audit en verde en local; siguiente: S9 (RFC-0001) | `bb54fe5` |
-| 2026-12-28 | S9 | RFC-0001 (identidad, dispositivos y alias) redactado como borrador en `docs/spec/`; siguiente: S10 (RFC-0002, dCBOR/permisos) | — |
+| 2026-12-28 | S9 | RFC-0001 (identidad, dispositivos y alias) redactado como borrador en `docs/spec/`; siguiente: S10 (RFC-0002, dCBOR/permisos) | `647ac28` |
+| 2026-12-28 | S10 | RFC-0002 (perfil dCBOR v1, `Grant`/`Revocation`, DNS `_selo`) redactado como borrador; siguiente: S11 (RFC-0003, sobre/HPKE) | — |
