@@ -52,12 +52,68 @@
 - Buena batería de tests (propiedad con `seed`/`std.Tape`, `MemFs`, `SimClock`, `verify`).
 - Pre-alpha muy activo: 0.0.25 salió el 2026-12-27; cambios incompatibles frecuentes.
 
-## S2 — Primer proyecto aplicado a SELO (pendiente)
+## S2 — Primer proyecto aplicado a SELO (hecho)
 
-- [ ] `blood new` en `spikes/blood/`, `check`/`test`/`build`/`run` y medir tiempos/tamaño.
-- [ ] Mini-CLI con `Alias` y `Grant` de laboratorio (JSON, tests, property test).
+Proyecto: [`selo-lab/`](./selo-lab/) (`blood new selo-lab`), paquete `selo_lab`.
 
-## S3 — Cobertura para SELO (pendiente)
+### Qué hace
+
+Mini-CLI `selo-lab` (`main.blood`, ~330 líneas con tests) con tres subcomandos:
+
+- `selo-lab grant <grantee> [--alias] [--category] [--quota] [--expires]` → `Grant` en JSON.
+- `selo-lab classify <grant-json> [--used] [--today]` → espacio (`"Documents"`,
+  `"Quarantine"`, …) aplicando las reglas de laboratorio: revocado, caducado o sin cupo
+  ⇒ Cuarentena.
+- `selo-lab alias <label> [--id] [--admission]` → `Alias` en JSON.
+
+Modelo: enums `Space`, `Category`, `Admission`; structs `Alias` (con defaults
+`admission = ContactRequests`, `active = true`) y `Grant` (con `revoked = false`).
+Funciones `classify` y `remaining` (defensa en profundidad, sin cripto real).
+Derives usados: `std.Json`, `std.Show`, `Eq`, `Hash`, `cli.Command` (enum con subcomandos).
+
+### Medidas (Apple M4, `blood 0.0.25`, perfil dev por defecto)
+
+| Operación | Tiempo | Notas |
+| --- | --- | --- |
+| `blood check` | ~0.2 s | incremental, muy rápido |
+| `blood test` (frío) | ~2.6 s | 9 tests (8 normales + 1 de propiedad con 8 seeds) |
+| `blood test` (caché) | ~0.4 s | reutiliza veredictos |
+| `blood test --seeds 0:200` | ~0.3 s | 200 seeds del test de propiedad, en verde |
+| `blood build -o` | ~0.8 s | binario nativo de 683 KB (`hello` de 149 KB) |
+| Binario `grant` ×100 | ~0.15 s en total | arranque ~1–2 ms por invocación |
+
+Comprobado a mano: `grant` emite JSON válido, `classify` devuelve `"Documents"` para un
+permiso válido y `"Quarantine"` si está caducado o agotado; `--category`/`--admission`
+desconocidos y JSON inválido salen con código 2 y mensaje en stderr; `--help` y `--version`
+se generan solos. `blood lint`: 0 hallazgos.
+
+### Experiencia de desarrollo
+
+- **Ciclo de edición muy rápido** (check/test en décimas de segundo); el compilador da
+  diagnósticos con pistas concretas.
+- **Ownership estricto:** guardar un `str` prestado en un struct exige `.clone()`; usar
+  `Grant { revoked: true, ..grant }` mueve los campos de `grant` (hay que clonar antes).
+- Sintaxis que hay que interiorizar: el tipo de retorno va antes de `needs`/`fails`
+  (`fn f() -> u8 needs { .. } fails { .. }`); `let` ya es mutable; `continue(..)` en
+  `loop`; sin imports.
+- **Buenos derives:** `@derive(std.Json)` en structs y enums (las variantes unitarias se
+  codifican como string: `"Documents"`); `@derive(cli.Command)` en un enum genera
+  subcomandos kebab-case, ayuda y versión automáticas. El nombre del comando por defecto
+  es el del tipo (`cmd`), se fija con `@cli.Command(name: "selo-lab", ...)`.
+- **Tests:** `(seed: u64, mut random: std.Tape)` ejecuta 8 seeds por defecto; `--seeds 0:200`
+  barre más. `provide { std.sys.Stdio.Capture }` permite probar la CLI sin proceso real.
+  `--trials` no cambió el número de casos de un test `Tape` (8).
+- `blood lint` detectó exports públicos no conectados a código de producción
+  (`unwired_export`); se corrigió conectando `remaining` en `classify` y haciendo privada
+  la función auxiliar del test.
+
+### Pendiente de evaluar en S3
+
+- ¿Hay dCBOR/canonicalización o solo CBOR genérico? ¿Cripto estándar (Ed25519, X25519,
+  HPKE, XChaCha20-Poly1305, HKDF-SHA512) en `std.crypto`/paquetes?
+- SQL/Postgres, HTTP, TLS, empaquetado y Windows.
+
+## S3 — Cobertura para SELO (siguiente)
 
 - [ ] Inventario `std`/paquetes: CBOR/dCBOR, cripto, HTTP/JSON, SQL/Postgres, TLS, CLI.
 - [ ] Probar al menos dos piezas reales y anotar qué falta o no está auditado.

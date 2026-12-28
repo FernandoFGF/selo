@@ -31,7 +31,7 @@
       `1065ae1`): README, PLAN, ARCHITECTURE, MIGRATION, ROADMAP, THREAT_MODEL, AGENTS,
       ADR-0001..0004, spec/rfcs índice.
 - [ ] **Fase 0 — Fundaciones** (en curso).
-- [ ] **Spike Blood** (en curso: S1 hecha; siguiente S2; timebox de 5 sesiones).
+- [ ] **Spike Blood** (en curso: S1–S2 hechas; siguiente S3; timebox de 5 sesiones).
       Notas: [`spikes/blood/NOTAS.md`](../spikes/blood/NOTAS.md).
 
 **Entorno de tu Mac:**
@@ -84,14 +84,15 @@ El núcleo criptográfico no se toca durante el spike.
     `spikes/blood/NOTAS.md`.
   - *Hecho cuando:* `blood --version` responde `0.0.25` y hay notas iniciales. ✅
 
-- [ ] **S2 — Primer proyecto Blood aplicado a SELO.** ← siguiente
-  - `blood new` en `spikes/blood/` y probar `check`, `test`, `build`, `run` (medir tiempos
-    y tamaño del binario).
-  - Mini-CLI con `@derive(std.Json)` que modele un `Alias` y un `Grant` de laboratorio
-    (sin cripto real), con tests y un property test.
-  - *Hecho cuando:* el proyecto compila, pasa los tests y ejecuta el CLI.
+- [x] **S2 — Primer proyecto Blood aplicado a SELO.** (2026-12-28)
+  - [x] `blood new` en `spikes/blood/selo-lab/` y probado `check`, `test`, `build`, `run`
+    con medidas en `NOTAS.md` (check ~0.2 s, build ~0.8 s, binario 683 KB).
+  - [x] Mini-CLI `selo-lab` (`grant`, `classify`, `alias`) con `@derive(std.Json)` y
+    `@derive(cli.Command)`, `Alias` y `Grant` de laboratorio, 9 tests y test de propiedad
+    (200 seeds en verde).
+  - *Hecho cuando:* el proyecto compila, pasa los tests y ejecuta el CLI. ✅
 
-- [ ] **S3 — Cobertura para SELO.**
+- [ ] **S3 — Cobertura para SELO.** ← siguiente
   - Inventario de `std`/paquetes relevantes: CBOR (¿dCBOR?, canonicalización), cripto
     (Ed25519, X25519, XChaCha20-Poly1305, HKDF-SHA512, HPKE), HTTP/JSON, SQL/Postgres,
     TLS, CLI, empaquetado.
@@ -152,4 +153,5 @@ El núcleo criptográfico no se toca durante el spike.
 | Fecha | Sesión | Resultado | Commit |
 | --- | --- | --- | --- |
 | 2026-12-28 | S0 | Plan de trabajo creado y publicado; siguiente: S1 (instalar Blood) | `b7d0d89` |
-| 2026-12-28 | S1 | Blood 0.0.25 instalado en `~/.blood` y verificado; notas en `spikes/blood/NOTAS.md`; siguiente: S2 (primer proyecto) | — |
+| 2026-12-28 | S1 | Blood 0.0.25 instalado en `~/.blood` y verificado; notas en `spikes/blood/NOTAS.md`; siguiente: S2 (primer proyecto) | `6584d1c` |
+| 2026-12-28 | S2 | Mini-CLI `selo-lab` creado en `spikes/blood/selo-lab/` (JSON, subcomandos, 9 tests, propiedad); siguiente: S3 (cobertura) | — |

@@ -1,0 +1,357 @@
+/// SELO lab: alias and grant metadata without real keys or crypto.
+///
+/// This is a Blood spike artifact, not protocol code. It mirrors the shape of the
+/// objects described in docs/ARCHITECTURE.md so we can measure Blood on a realistic
+/// mini-CLI: JSON derives, enums with defaults, validation rules and property tests.
+namespace selo_lab
+
+/// The four spaces the desktop app shows.
+@derive(Copy, Eq, Hash, std.Json, std.Show)
+pub enum Space {
+    Personal,
+    Documents,
+    Commercial,
+    Quarantine,
+}
+
+/// Permission category a grantee is allowed to use.
+@derive(Copy, Eq, Hash, std.Json, std.Show)
+pub enum Category {
+    Personal,
+    Documents,
+    Commercial,
+}
+
+/// How an alias admits messages from senders without a grant.
+@derive(Copy, Eq, Hash, std.Json, std.Show)
+pub enum Admission {
+    GrantsOnly,
+    ContactRequests,
+    Extension,
+}
+
+/// Alias metadata as the app shows it (no key material in this lab).
+@derive(Eq, std.Json, std.Show)
+pub struct Alias {
+    pub id: str,
+    pub label: str,
+    pub admission: Admission = .ContactRequests,
+    pub active: bool = true,
+}
+
+/// A lab grant: who may write to which alias, in which category, with quota and expiry.
+@derive(Eq, std.Json, std.Show)
+pub struct Grant {
+    pub id: str,
+    pub alias_id: str,
+    pub grantee: str,
+    pub category: Category,
+    pub quota: u64,
+    pub expires_day: u64,
+    pub revoked: bool = false,
+}
+
+/// Map a grant category to the space it lands in.
+pub fn space_for(category: Category) -> Space {
+    match category {
+        Category.Personal => Space.Personal,
+        Category.Documents => Space.Documents,
+        Category.Commercial => Space.Commercial,
+    }
+}
+
+/// Decide where a message from `grant` lands on `today` (day number since epoch) with
+/// `used` messages already spent in the current quota period.
+///
+/// Mirrors the relay/client defense in depth: revoked, expired or exhausted grants
+/// fall to Quarantine.
+pub fn classify(grant: Grant, used: u64, today: u64) -> Space {
+    if today <= grant.expires_day && remaining(grant, used) > 0 {
+        space_for(grant.category)
+    } else {
+        Space.Quarantine
+    }
+}
+
+/// Messages left in the quota period (0 when revoked or already exhausted).
+pub fn remaining(grant: Grant, used: u64) -> u64 {
+    if grant.revoked || used >= grant.quota {
+        0
+    } else {
+        grant.quota - used
+    }
+}
+
+fn parse_category(text: str) -> Option<Category> {
+    if text == "personal" {
+        .Some(.Personal)
+    } else if text == "documents" {
+        .Some(.Documents)
+    } else if text == "commercial" {
+        .Some(.Commercial)
+    } else {
+        .None
+    }
+}
+
+fn parse_admission(text: str) -> Option<Admission> {
+    if text == "grants_only" {
+        .Some(.GrantsOnly)
+    } else if text == "contact_requests" {
+        .Some(.ContactRequests)
+    } else if text == "extension" {
+        .Some(.Extension)
+    } else {
+        .None
+    }
+}
+
+fn make_grant(
+    id: str,
+    alias_id: str,
+    grantee: str,
+    category: Category,
+    quota: u64,
+    expires_day: u64,
+) -> Grant {
+    Grant {
+        id: id.clone(),
+        alias_id: alias_id.clone(),
+        grantee: grantee.clone(),
+        category,
+        quota,
+        expires_day,
+        revoked: false,
+    }
+}
+
+priv fn random_category(mut random: std.Tape) -> Category {
+    match random.pick(3) {
+        0 => .Personal,
+        1 => .Documents,
+        _ => .Commercial,
+    }
+}
+
+/// SELO lab CLI: `grant`, `classify`, `alias`.
+@derive(cli.Command)
+@cli.Command(name: "selo-lab", about: "SELO lab: alias and grant metadata without keys", version: "0.1.0")
+pub enum Cmd {
+    /// Emit a lab grant as JSON
+    Grant {
+        /// Who receives the permission (person or brand)
+        @cli.Command(positional: true, help: "Who receives the permission")
+        grantee: str,
+        @cli.Command(long: "alias", help: "Alias id", default: "alias-demo")
+        alias_id: str,
+        @cli.Command(long: "category", help: "personal | documents | commercial", default: "documents")
+        category: str,
+        @cli.Command(long: "quota", help: "Messages allowed in the quota period", default: "10")
+        quota: u64,
+        @cli.Command(long: "expires", help: "Last valid day (inclusive)", default: "30")
+        expires_day: u64,
+    },
+    /// Classify the space for a grant JSON on a given day
+    Classify {
+        /// Grant JSON emitted by the `grant` subcommand
+        @cli.Command(positional: true, help: "Grant JSON")
+        json: str,
+        @cli.Command(long: "used", help: "Messages already used", default: "0")
+        used: u64,
+        @cli.Command(long: "today", help: "Day number since epoch", default: "0")
+        today: u64,
+    },
+    /// Emit a lab alias as JSON
+    Alias {
+        /// Local label shown in the app
+        @cli.Command(positional: true, help: "Local label")
+        label: str,
+        @cli.Command(long: "id", help: "Alias id", default: "alias-demo")
+        id: str,
+        @cli.Command(long: "admission", help: "grants_only | contact_requests | extension", default: "contact_requests")
+        admission: str,
+    },
+}
+
+fn run(cmd: Cmd) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    match cmd {
+        Cmd.Grant { grantee, alias_id, category, quota, expires_day } => {
+            let .Some(cat) = parse_category(category) else {
+                std.sys.Stdio.eprintln("unknown category: $category")
+                return 2
+            }
+            let grant = make_grant("g-demo", alias_id, grantee, cat, quota, expires_day)
+            std.sys.Stdio.write_out(std.json.encode(grant))?
+            std.sys.Stdio.write_out("\n")?
+            0
+        },
+        Cmd.Classify { json, used, today } => {
+            let grant = std.json.decode<Grant>(json) catch {
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("invalid grant JSON")
+                    return 2
+                },
+            }
+            std.sys.Stdio.write_out(std.json.encode(classify(grant, used, today)))?
+            std.sys.Stdio.write_out("\n")?
+            0
+        },
+        Cmd.Alias { label, id, admission } => {
+            let .Some(mode) = parse_admission(admission) else {
+                std.sys.Stdio.eprintln("unknown admission: $admission")
+                return 2
+            }
+            let alias = Alias { id: id.clone(), label: label.clone(), admission: mode, active: true }
+            std.sys.Stdio.write_out(std.json.encode(alias))?
+            std.sys.Stdio.write_out("\n")?
+            0
+        },
+    }
+}
+
+/// Program entry: parse argv, run, or report usage.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    try {
+        let cmd = cli.parse<Cmd>(std.os.args())?
+        run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => 1,
+        u => cli.report(u),
+    }
+}
+
+test "grant JSON round-trips" {
+    let grant = Grant {
+        id: "g-1",
+        alias_id: "rs-compras",
+        grantee: "RS Components",
+        category: .Documents,
+        quota: 100,
+        expires_day: 90,
+    }
+    let text = std.json.encode(grant)
+    assert text.contains("\"category\":\"Documents\"")
+    assert text.contains("\"revoked\":false")
+    let back = std.json.decode<Grant>(text)?
+    assert back == grant
+}
+
+test "alias defaults and JSON round-trip" {
+    let alias = Alias { id: "a-1", label: "Tienda" }
+    assert alias.admission == .ContactRequests && alias.active
+    assert std.json.encode(alias).contains("\"admission\":\"ContactRequests\"")
+    assert std.json.decode<Alias>(std.json.encode(alias))? == alias
+}
+
+test "valid grant lands in its category space" {
+    let grant = Grant {
+        id: "g-1",
+        alias_id: "a-1",
+        grantee: "RS",
+        category: .Documents,
+        quota: 10,
+        expires_day: 30,
+    }
+    assert classify(grant, 9, 30) == .Documents
+    assert classify(grant, 0, 0) == .Documents
+    assert remaining(grant, 3) == 7
+}
+
+test "revoked, expired or exhausted grants fall to Quarantine" {
+    let grant = Grant {
+        id: "g-1",
+        alias_id: "a-1",
+        grantee: "RS",
+        category: .Documents,
+        quota: 10,
+        expires_day: 30,
+    }
+    let revoked = Grant { revoked: true, ..grant.clone() }
+    assert classify(revoked, 0, 0) == .Quarantine
+    assert remaining(revoked, 0) == 0
+    assert classify(grant, 10, 0) == .Quarantine
+    assert classify(grant, 0, 31) == .Quarantine
+    let zero_quota = Grant { quota: 0, ..grant }
+    assert classify(zero_quota, 0, 0) == .Quarantine
+    assert remaining(zero_quota, 0) == 0
+}
+
+test "parses grant subcommand" {
+    let cmd = cli.parse<Cmd>([
+        "grant",
+        "RS",
+        "--alias",
+        "rs-compras",
+        "--category",
+        "documents",
+        "--quota",
+        "100",
+        "--expires",
+        "90",
+    ])?
+    match cmd {
+        Cmd.Grant { grantee, alias_id, category, quota, expires_day } => {
+            assert grantee == "RS" && alias_id == "rs-compras"
+            assert category == "documents" && quota == 100 && expires_day == 90
+        },
+        _ => assert false,
+    }
+}
+
+test "parses classify subcommand" {
+    let cmd = cli.parse<Cmd>(["classify", "{\"id\":\"g\"}", "--used", "2"])?
+    match cmd {
+        Cmd.Classify { json, used, today } => {
+            assert json == "{\"id\":\"g\"}" && used == 2 && today == 0
+        },
+        _ => assert false,
+    }
+}
+
+test "run emits a grant that round-trips" {
+    provide { std.sys.Stdio.Capture } {
+        let code = run(Cmd.Grant {
+            grantee: "RS",
+            alias_id: "rs-compras",
+            category: "documents",
+            quota: 100,
+            expires_day: 90,
+        })?
+        assert code == 0
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        let grant = std.json.decode<Grant>(text)?
+        assert grant.grantee == "RS" && grant.category == .Documents && grant.quota == 100
+    }
+}
+
+test "run rejects bad grant JSON with exit code 2" {
+    provide { std.sys.Stdio.Capture } {
+        let code = run(Cmd.Classify { json: "not json", used: 0, today: 0 })?
+        assert code == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "invalid grant JSON\n"
+    }
+}
+
+test "property: classify only allows the grant category or quarantine" (seed: u64, mut random: std.Tape) {
+    let category = random_category(mut random)
+    let grant = Grant {
+        id: "g-prop",
+        alias_id: "a-prop",
+        grantee: "prop",
+        category,
+        quota: random.pick(6),
+        expires_day: random.pick(10),
+        revoked: random.bool(),
+    }
+    let used = random.pick(8)
+    let today = random.pick(12)
+    let space = classify(grant, used, today)
+    assert space == .Quarantine || space == space_for(grant.category)
+    if grant.revoked {
+        assert space == .Quarantine
+    }
+    if space != .Quarantine {
+        assert !grant.revoked && used < grant.quota && today <= grant.expires_day
+        assert remaining(grant, used) > 0
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "selo_lab"
+    version: "0.1.0"
+    entry: "selo_lab.main"
+}
