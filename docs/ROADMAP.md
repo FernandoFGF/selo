@@ -76,12 +76,14 @@ revocar" con datos de ejemplo sin explicación previa.
 **Objetivo:** `selo-core` completo, verificado con vectores, usable desde una CLI offline.
 
 - [ ] Tipos e IDs (`IdentityId`, `AliasId`, `DeviceId`, `GrantId`, `MessageId`) con prefijos
-      base32; parseo estricto; tests negativos.
-- [ ] Canonicalización dCBOR y contextos de firma `selo/.../v1`.
+      base32; parseo estricto; tests negativos. (`AliasId` ✅ S15; resto pendiente.)
+- [ ] Canonicalización dCBOR y contextos de firma `selo/.../v1`. (Codec dCBOR estricto y
+      contexto `grant` ✅ S15.)
 - [ ] Semilla raíz, BIP39 (24 palabras), derivación de alias (`HKDF-SHA512`), `DeviceCert`,
-      `AliasPolicy`.
+      `AliasPolicy`. (Derivación de alias ✅ S15; BIP39 y objetos, siguiente rodaja.)
 - [ ] `Grant`: construcción, firma, verificación, vigencia, categoría, restricciones,
-      `grant_id` = hash canónico; tests de manipulación de cada campo.
+      `grant_id` = hash canónico; tests de manipulación de cada campo. (Implementado y
+      verificado con vectores ✅ S15; manipulación exhaustiva por campo, pendiente.)
 - [ ] `Revocation`: firma, verificación, idempotencia.
 - [ ] Attestation de dominio `_selo.<dominio>` (parseo TXT, verificación, solapamiento).
 - [ ] `Envelope`: cabecera clara, cifrado de contenido, envoltura HPKE por dispositivo,
@@ -90,7 +92,7 @@ revocar" con datos de ejemplo sin explicación previa.
 - [ ] Property tests (`proptest`) y fuzz targets (`cargo-fuzz`) de todos los parsers.
 - [ ] CLI `selo-dev`: `identity new/restore`, `alias new`, `grant issue/verify`,
       `envelope seal/open` (offline).
-- [ ] Vectores de prueba congelados en `tests/vectors/`.
+- [ ] Vectores de prueba congelados en `tests/vectors/`. (RFC-0001/0002 ✅ S15; RFC-0003/0004 pendientes.)
 
 **Criterio de salida:** demo local con dos identidades (A emite permiso, B firma y cifra, A
 abre y verifica); manipular cualquier byte relevante falla; vectores congelados.

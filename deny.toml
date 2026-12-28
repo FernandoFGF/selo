@@ -3,7 +3,8 @@
 # Generated from the cargo-deny 0.22 template (`cargo deny init`), then tightened.
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib"]
+# Unicode-3.0: permissive Unicode license used by unicode-normalization/unicode-ident.
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
 confidence-threshold = 0.8
 
 [bans]

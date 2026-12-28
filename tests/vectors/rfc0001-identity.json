@@ -1,0 +1,41 @@
+{
+  "description": "RFC-0001 identity derivation vectors. TEST-ONLY root seed (bytes 0x00..0x3f); never use in production.",
+  "root_key": {
+    "root_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "root_sign_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "root_sign_pub_hex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "identity_id_hex": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+  },
+  "alias_derivation": {
+    "alias_id_hex": "00112233445566778899aabbccddeeff",
+    "alias_id_base32": "aaisem2ekvthpcezvk54zxpo74",
+    "salt_hex": "73656c6f2f616c6961732f763100112233445566778899aabbccddeeff",
+    "prk_hex": "badac221fc9d38706f309483e855a2ed42dc41a2019aefdf091e9cc20cd5f300605f76c9cc94132b726a737a5d12cad6f802d7066900d9005e0232640ce0d6bb",
+    "okm_hex": "89f2254f5dc7c77677e880ee5805961bc369953cb25c6a934a0c766960015ca250b8ea1eecdfea6224714b5e0518fe3f5e2c18ac47ab212300ed7bd62dff3d5c",
+    "sign_seed_hex": "89f2254f5dc7c77677e880ee5805961bc369953cb25c6a934a0c766960015ca2",
+    "agree_seed_hex": "50b8ea1eecdfea6224714b5e0518fe3f5e2c18ac47ab212300ed7bd62dff3d5c",
+    "sign_pub_hex": "da01d9673a6e21ba227e7489ae13c7d8706efc9aae719e47c2e1796332fde2eb",
+    "agree_pub_hex": "f84b6d5df2e049c6a225ac4d3f6dfe7afa57dac7a8e031a81cafd447c078df44"
+  },
+  "alias_id_encoding": [
+    {
+      "bytes_hex": "00112233445566778899aabbccddeeff",
+      "base32": "aaisem2ekvthpcezvk54zxpo74"
+    },
+    {
+      "bytes_hex": "00000000000000000000000000000000",
+      "base32": "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "bytes_hex": "ffffffffffffffffffffffffffffffff",
+      "base32": "77777777777777777777777774"
+    }
+  ],
+  "invalid_alias_id_text": [
+    "AAISEM2EKVTHPCEZVK54ZXPO74",
+    "aaisem2ekvthpcezvk54zxpo74=",
+    "aaisem2ekvthpcezvk54zxpo7b",
+    "aaisem2ekvthpcezvk54zxpo7",
+    ""
+  ]
+}

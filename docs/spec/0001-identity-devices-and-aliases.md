@@ -96,7 +96,8 @@ new device with fresh keys and publishes a new policy (§Recovery).
   backups carry).
 - Textual form: RFC 4648 base32, lowercase, without padding — 26 characters
   for 16 bytes. Encoding is canonical: the 26th character encodes only the
-  final 2 bits, so it MUST be one of `a`, `i`, `q`, `y` (values 0, 8, 16, 24).
+  final 3 bits (zero-padded to 5), so its value MUST be a multiple of 4 —
+  one of `a`, `e`, `i`, `m`, `q`, `u`, `y`, `4` (values 0, 4, 8, …, 28).
   Decoders MUST reject non-canonical encodings and uppercase.
 - **Address**: `<alias-id>@<relay-domain>`, e.g.
   `kq3m…@relay.example`. The domain is the authoritative relay's DNS name

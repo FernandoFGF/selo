@@ -1,0 +1,323 @@
+{
+  "description": "RFC-0002 canonicalization and grant vectors. TEST-ONLY keys.",
+  "dcbor_encode": [
+    {
+      "name": "empty-map",
+      "value": {
+        "t": "map",
+        "v": []
+      },
+      "hex": "a0"
+    },
+    {
+      "name": "uint-0",
+      "value": {
+        "t": "uint",
+        "v": 0
+      },
+      "hex": "00"
+    },
+    {
+      "name": "uint-23",
+      "value": {
+        "t": "uint",
+        "v": 23
+      },
+      "hex": "17"
+    },
+    {
+      "name": "uint-24",
+      "value": {
+        "t": "uint",
+        "v": 24
+      },
+      "hex": "1818"
+    },
+    {
+      "name": "uint-255",
+      "value": {
+        "t": "uint",
+        "v": 255
+      },
+      "hex": "18ff"
+    },
+    {
+      "name": "uint-256",
+      "value": {
+        "t": "uint",
+        "v": 256
+      },
+      "hex": "190100"
+    },
+    {
+      "name": "uint-65535",
+      "value": {
+        "t": "uint",
+        "v": 65535
+      },
+      "hex": "19ffff"
+    },
+    {
+      "name": "uint-65536",
+      "value": {
+        "t": "uint",
+        "v": 65536
+      },
+      "hex": "1a00010000"
+    },
+    {
+      "name": "uint-max",
+      "value": {
+        "t": "uint",
+        "v": 18446744073709551615
+      },
+      "hex": "1bffffffffffffffff"
+    },
+    {
+      "name": "neg-1",
+      "value": {
+        "t": "neg",
+        "v": -1
+      },
+      "hex": "20"
+    },
+    {
+      "name": "neg-min",
+      "value": {
+        "t": "neg",
+        "v": -9223372036854775808
+      },
+      "hex": "3b7fffffffffffffff"
+    },
+    {
+      "name": "text-a",
+      "value": {
+        "t": "text",
+        "v": "a"
+      },
+      "hex": "6161"
+    },
+    {
+      "name": "bytes",
+      "value": {
+        "t": "bytes",
+        "hex": "0102"
+      },
+      "hex": "420102"
+    },
+    {
+      "name": "array-123",
+      "value": {
+        "t": "array",
+        "v": [
+          {
+            "t": "uint",
+            "v": 1
+          },
+          {
+            "t": "uint",
+            "v": 2
+          },
+          {
+            "t": "uint",
+            "v": 3
+          }
+        ]
+      },
+      "hex": "83010203"
+    },
+    {
+      "name": "bool-true",
+      "value": {
+        "t": "bool",
+        "v": true
+      },
+      "hex": "f5"
+    },
+    {
+      "name": "null",
+      "value": {
+        "t": "null"
+      },
+      "hex": "f6"
+    },
+    {
+      "name": "map-sorting",
+      "value": {
+        "t": "map",
+        "v": [
+          [
+            {
+              "t": "text",
+              "v": "bb"
+            },
+            {
+              "t": "uint",
+              "v": 4
+            }
+          ],
+          [
+            {
+              "t": "text",
+              "v": "a"
+            },
+            {
+              "t": "uint",
+              "v": 0
+            }
+          ],
+          [
+            {
+              "t": "text",
+              "v": "c"
+            },
+            {
+              "t": "uint",
+              "v": 2
+            }
+          ],
+          [
+            {
+              "t": "text",
+              "v": "aa"
+            },
+            {
+              "t": "uint",
+              "v": 3
+            }
+          ],
+          [
+            {
+              "t": "text",
+              "v": "b"
+            },
+            {
+              "t": "uint",
+              "v": 1
+            }
+          ]
+        ]
+      },
+      "hex": "a56161006162016163026261610362626204"
+    },
+    {
+      "name": "map-nested",
+      "value": {
+        "t": "map",
+        "v": [
+          [
+            {
+              "t": "text",
+              "v": "outer"
+            },
+            {
+              "t": "map",
+              "v": [
+                [
+                  {
+                    "t": "text",
+                    "v": "z"
+                  },
+                  {
+                    "t": "array",
+                    "v": [
+                      {
+                        "t": "bool",
+                        "v": true
+                      },
+                      {
+                        "t": "null"
+                      }
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      },
+      "hex": "a1656f75746572a1617a82f5f6"
+    }
+  ],
+  "dcbor_reject": [
+    {
+      "name": "nonminimal-uint",
+      "hex": "1805"
+    },
+    {
+      "name": "indefinite-array",
+      "hex": "9f0102ff"
+    },
+    {
+      "name": "unsorted-keys",
+      "hex": "a2616201616102"
+    },
+    {
+      "name": "duplicate-keys",
+      "hex": "a2616101616102"
+    },
+    {
+      "name": "undefined-simple",
+      "hex": "f7"
+    },
+    {
+      "name": "unassigned-simple",
+      "hex": "f820"
+    },
+    {
+      "name": "invalid-utf8",
+      "hex": "61ff"
+    },
+    {
+      "name": "non-nfc-text",
+      "hex": "6365cc81"
+    },
+    {
+      "name": "int-below-range",
+      "hex": "3b8000000000000000"
+    },
+    {
+      "name": "reserved-additional-info",
+      "hex": "1c"
+    },
+    {
+      "name": "tag-rejected",
+      "hex": "c074323031332d30332d32315432303a30303a30305a"
+    },
+    {
+      "name": "float-rejected",
+      "hex": "fb3ff8000000000000"
+    },
+    {
+      "name": "trailing-bytes",
+      "hex": "0100"
+    },
+    {
+      "name": "truncated",
+      "hex": "8201"
+    }
+  ],
+  "grant": {
+    "alias_sign_seed_hex": "89f2254f5dc7c77677e880ee5805961bc369953cb25c6a934a0c766960015ca2",
+    "issuer_pub_hex": "da01d9673a6e21ba227e7489ae13c7d8706efc9aae719e47c2e1796332fde2eb",
+    "grantee_key_hex": "44080e04e4fb328ef274e0d4bb14dd39fd18f2b317289972f95ec4f1a3edb965",
+    "canonical_without_signature_hex": "ac61766d73656c6f2f6772616e742f7631656c6162656c695075726368617365736572656c61797568747470733a2f2f72656c61792e6578616d706c6566646f6d61696e6d72656c61792e6578616d706c65676772616e746565a3636b6579582044080e04e4fb328ef274e0d4bb14dd39fd18f2b317289972f95ec4f1a3edb965646b696e6466646f6d61696e66646f6d61696e6c73686f702e6578616d706c6568616c6961735f69645000112233445566778899aabbccddeeff6863617465676f727969646f63756d656e7473686772616e745f69645820e21591c5d2a7168a47da291b358a4c719616fe28af3bc4da3579631147241c4a696e6f745f61667465721a6b36ec806a6973737565725f7075625820da01d9673a6e21ba227e7489ae13c7d8706efc9aae719e47c2e1796332fde2eb6a6e6f745f6265666f72651a6955b9006b636f6e73747261696e7473a46b706572696f645f64617973181e6c6d61785f6d6573736167657318646c726174655f7065725f6461790a716d61785f6d6573736167655f62797465731a00100000",
+    "grant_id_hex": "e21591c5d2a7168a47da291b358a4c719616fe28af3bc4da3579631147241c4a",
+    "signed_message_hex": "73656c6f2f6772616e742f7631ac61766d73656c6f2f6772616e742f7631656c6162656c695075726368617365736572656c61797568747470733a2f2f72656c61792e6578616d706c6566646f6d61696e6d72656c61792e6578616d706c65676772616e746565a3636b6579582044080e04e4fb328ef274e0d4bb14dd39fd18f2b317289972f95ec4f1a3edb965646b696e6466646f6d61696e66646f6d61696e6c73686f702e6578616d706c6568616c6961735f69645000112233445566778899aabbccddeeff6863617465676f727969646f63756d656e7473686772616e745f69645820e21591c5d2a7168a47da291b358a4c719616fe28af3bc4da3579631147241c4a696e6f745f61667465721a6b36ec806a6973737565725f7075625820da01d9673a6e21ba227e7489ae13c7d8706efc9aae719e47c2e1796332fde2eb6a6e6f745f6265666f72651a6955b9006b636f6e73747261696e7473a46b706572696f645f64617973181e6c6d61785f6d6573736167657318646c726174655f7065725f6461790a716d61785f6d6573736167655f62797465731a00100000",
+    "signature_hex": "3ae519a3bc72f2f6118e83475201851894c51e7f7164b7cb16a0c8ae2106896d1147c511e648205d0aa5fa5503fba9bdc5e337aef4873d2ee5ab063b9d73a301",
+    "fields": {
+      "alias_id_hex": "00112233445566778899aabbccddeeff",
+      "domain": "relay.example",
+      "category": "documents",
+      "max_messages": 100,
+      "period_days": 30,
+      "rate_per_day": 10,
+      "max_message_bytes": 1048576,
+      "not_before": 1767225600,
+      "not_after": 1798761600,
+      "relay": "https://relay.example",
+      "label": "Purchases",
+      "grantee_domain": "shop.example"
+    }
+  }
+}

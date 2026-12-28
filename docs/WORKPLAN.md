@@ -194,6 +194,19 @@ El núcleo criptográfico no se toca durante el spike.
   - [x] Interacciones de estado locales verificadas por `pnpm test` + `pnpm build`.
   - *Hecho cuando:* prototipo navegable con datos simulados compila y pasa tests. ✅
 
+- [x] **S15 — Fase 2 (rodaja 1): vectores + `selo-core`.** (2026-12-29)
+  - [x] Vectores independientes en `tests/vectors/rfc0001-identity.json` y
+    `rfc0002-canonical-grants.json` (generados con Python/HMAC/curvas puras y contrastados
+    con RFC 8032/7748 antes de crearlos; semilla raíz de pruebas marcada como tal).
+  - [x] `selo-core`: base32 canónico de `AliasId`, identidad raíz y derivación de alias
+    HKDF-SHA512 con Ed25519/X25519 (dalek 3.x), codec dCBOR estricto v1 y `Grant`
+    firmado/verificable con `grant_id` — 9 tests en verde; errores tipados `thiserror`.
+  - [x] Puertas en verde: fmt, clippy `-D warnings`, test workspace, `cargo deny check`
+    (incl. `Unicode-3.0` en la allowlist) y `cargo audit` sin vulnerabilidades
+    (subida a dalek 3 / curve25519-dalek 5.1.1 por RUSTSEC-2026-0620).
+  - *Hecho cuando:* vectores RFC-0001/0002 en verde en `selo-core`. ✅ Siguiente rodaja:
+    `DeviceCert`/`AliasPolicy`/`Revocation` y vectores RFC-0003/0004.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -229,4 +242,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S11 | RFC-0003 (sobre, HPKE por dispositivo, payload, blobs y procedencia legacy) redactado como borrador; siguiente: S12 (RFC-0004, API del relay) | `d319b2a` |
 | 2026-12-28 | S12 | RFC-0004 (API del relay, RFC 9421, PoW, extensión de admisión) redactado como borrador — **spec base completa (0001–0004)**; siguiente: S13 (scaffold Tauri, Fase 1) | `fd1692b` |
 | 2026-12-29 | S13 | Scaffold Tauri 2 + React en `apps/desktop` con Vitest, CI de UI y binario release macOS compilado (bundler/ventana no verificables en el sandbox del agente); siguiente: S14 (prototipo visual) | `a753abb` |
-| 2026-12-29 | S14 | Prototipo visual navegable con datos simulados (onboarding, bandeja, lector, redacción, alias, permisos, cuarentena, ajustes); siguiente: Fase 2 (núcleo `selo-core` con vectores RFC-0001/0002) | — |
+| 2026-12-29 | S14 | Prototipo visual navegable con datos simulados (onboarding, bandeja, lector, redacción, alias, permisos, cuarentena, ajustes); siguiente: Fase 2 (núcleo `selo-core` con vectores RFC-0001/0002) | `7c8b938` |
+| 2026-12-29 | S15 | Fase 2 rodaja 1: vectores RFC-0001/0002 + `selo-core` (derivación de alias, dCBOR estricto, `Grant` firmado); 9 tests y deny/audit en verde; siguiente: `DeviceCert`/`AliasPolicy`/`Revocation` + Envelope | — |
