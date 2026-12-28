@@ -1,0 +1,16 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/checks/
+# Every new dependency must be justified (see AGENTS.md, "Dependencies").
+# Generated from the cargo-deny 0.22 template (`cargo deny init`), then tightened.
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib"]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

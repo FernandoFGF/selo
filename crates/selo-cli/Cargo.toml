@@ -1,0 +1,10 @@
+[package]
+name = "selo-cli"
+description = "selo: command-line interface for SELO."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

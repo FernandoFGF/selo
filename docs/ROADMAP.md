@@ -36,7 +36,8 @@ Blood.
       cancelada (S4) y decisión **NO GO** en el anexo del ADR-0002 (✅ S5). Se continúa con
       **Rust + Tauri 2**. Notas en `spikes/blood/NOTAS.md`, seguimiento en
       [`WORKPLAN.md`](./WORKPLAN.md).
-- [ ] `infra/docker-compose.yml` (Postgres + MinIO) y `rust-toolchain.toml`.
+- [x] `rust-toolchain.toml` (1.101.0) y workspace Rust con CI base (S8, 2026-12-28).
+- [ ] `infra/docker-compose.yml` (Postgres + MinIO).
 
 **Criterio de salida:** CI verde con workspace vacío; spec v0.1 revisable; anexo del spike
 Blood escrito; decisiones abiertas de §12 de PLAN.md respondidas o registradas.

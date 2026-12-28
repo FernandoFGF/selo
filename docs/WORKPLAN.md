@@ -46,6 +46,8 @@
   `export PATH="$HOME/.local/node/bin:$PATH"`). `brew` sí está. Nota: en mi shell, `rustup` no valida el certificado de
   `static.rust-lang.org` a través del proxy DoH; se instaló desde un espejo HTTP local
   con los hashes del canal verificados. Si un `rustup update` falla por TLS, repetir eso.
+  El toolchain `stable` local está enlazado como `1.101.0-aarch64-apple-darwin` para que
+  `rust-toolchain.toml` del repo resuelva sin descargar.
 - Red del agente: el DNS directo no funciona en mi shell; uso un proxy DoH local temporal
   (1.1.1.1) para `git`, descargas y API de GitHub. No cambia la configuración del sistema.
 
@@ -131,10 +133,18 @@ El núcleo criptográfico no se toca durante el spike.
   - [x] Prerequisites de Tauri en macOS: Xcode CLT 21.0.0 + Rust ya presentes; no hace
     falta instalar nada más hasta crear la app (S13).
   - *Hecho cuando:* versiones verificadas. ✅
-- [ ] **S8 — Workspace Rust + CI base:** ← siguiente: crates vacíos (`selo-core`, `selo-proto`,
-      `selo-relay`, `selo-client`, `selo-cli`), `rust-toolchain.toml`, `deny.toml` y
-      GitHub Actions (`fmt`, `clippy -D warnings`, `test`, `deny`, `audit`).
-- [ ] **S9–S12 — RFC-0001 a RFC-0004** (uno por sesión, en inglés, en `docs/spec/`):
+- [x] **S8 — Workspace Rust + CI base.** (2026-12-28)
+  - [x] Workspace Cargo (resolver 3, edition 2024) con crates vacíos `selo-core`,
+    `selo-proto`, `selo-relay`, `selo-client` y `selo-cli`; `unsafe_code = "forbid"` en
+    los lints del workspace.
+  - [x] `rust-toolchain.toml` fijado a 1.101.0 (rustfmt + clippy), `deny.toml` validado
+    con cargo-deny 0.22.3 y GitHub Actions (`.github/workflows/ci.yml`): `fmt --check`,
+    `clippy -D warnings`, `test`, `cargo deny check`, `cargo audit`.
+  - [x] Verificado en local: fmt, clippy y test en verde; `cargo deny check` ok
+    (advisories/bans/licenses/sources) y `cargo audit` sin vulnerabilidades (0 deps).
+  - *Hecho cuando:* workspace vacío compila y la CI base está definida. ✅ (La primera
+    corrida de GitHub Actions se confirma tras el push.)
+- [ ] **S9–S12 — RFC-0001 a RFC-0004** ← siguiente S9 (uno por sesión, en inglés, en `docs/spec/`):
       identidad/alias; permisos/revocación/canonicalización; sobre/HPKE/adjuntos; API del
       relay y admisión.
 - [ ] **S13 — Arranque de Fase 1:** scaffold Tauri 2 + React + Vite + TypeScript en
@@ -170,4 +180,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S3 | Inventario de cobertura y `coverage-lab` (CBOR CDE + vectores cripto RFC; 11 tests); faltan HPKE/XChaCha20/BIP39/dCBOR; siguiente: S4 (UI/WASM) | `cfec8da` |
 | 2026-12-28 | S5 | Spike cerrado: S4 cancelada y decisión **NO GO** para Blood (anexo ADR-0002); se pasa a Rust; siguiente: S7 (entorno Rust) | `c0c56a9` |
 | 2026-12-28 | S7 | Rust 1.101.0 instalado con rustup y verificado (hola mundo en verde); siguiente: Node LTS + pnpm (pedir autorización) | `2ecc9e3` |
-| 2026-12-28 | S7 | Node LTS v26.15.1 + pnpm 12.31.0 instalados en `~/.local/node` y verificados; **S7 cerrada**; siguiente: S8 (workspace Rust + CI) | — |
+| 2026-12-28 | S7 | Node LTS v26.15.1 + pnpm 12.31.0 instalados en `~/.local/node` y verificados; **S7 cerrada**; siguiente: S8 (workspace Rust + CI) | `bf527d2` |
+| 2026-12-28 | S8 | Workspace Rust creado (5 crates vacías, toolchain 1.101.0, `deny.toml`, CI); fmt/clippy/test/deny/audit en verde en local; siguiente: S9 (RFC-0001) | — |

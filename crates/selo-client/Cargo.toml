@@ -1,0 +1,10 @@
+[package]
+name = "selo-client"
+description = "SELO client logic: keystore, local store, sync, rules and importer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
