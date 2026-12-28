@@ -41,7 +41,8 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
-    fn as_str(&self) -> &'static str {
+    /// Canonical text form.
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Message => "message",
             Self::ContactRequest => "contact_request",
@@ -411,6 +412,42 @@ impl ClearHeader {
             },
             blobs: blob_ids,
         })
+    }
+}
+
+impl LegacyProvenance {
+    /// Canonical bytes covered by the bridge signature (the provenance map
+    /// without its `signature` field).
+    pub fn signing_message(&self) -> Result<Vec<u8>> {
+        let value = Value::Map(vec![
+            (text("kind"), text("legacy_bridge")),
+            (text("bridge_domain"), text(&self.bridge_domain)),
+            (
+                text("legacy_from_hash"),
+                Value::Bytes(self.legacy_from_hash.to_vec()),
+            ),
+            (
+                text("auth_results"),
+                Value::Map(vec![
+                    (text("spf"), text(&self.spf)),
+                    (text("dkim"), text(&self.dkim)),
+                    (text("dmarc"), text(&self.dmarc)),
+                ]),
+            ),
+        ]);
+        encode(&value)
+    }
+
+    /// Verifies the bridge signature under `selo/bridge-legacy/v1`.
+    pub fn verify_signature(&self, bridge_pub: &[u8; 32]) -> Result<()> {
+        let verifying =
+            VerifyingKey::from_bytes(bridge_pub).map_err(|_| CoreError::InvalidSignature)?;
+        let mut message = Vec::from(b"selo/bridge-legacy/v1");
+        message.extend_from_slice(&self.signing_message()?);
+        let sig = ed25519_dalek::Signature::from_bytes(&self.signature);
+        verifying
+            .verify(&message, &sig)
+            .map_err(|_| CoreError::InvalidSignature)
     }
 }
 

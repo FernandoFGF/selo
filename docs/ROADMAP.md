@@ -111,21 +111,24 @@ abre y verifica); manipular cualquier byte relevante falla; vectores congelados.
 cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 
 - [ ] Modelo de datos (migraciones `sqlx`): `aliases`, `grants`, `revocations`, `usage`,
-      `challenges`, `messages`, `blobs`.
-- [ ] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
-      temporal, claves de alias y `grantee`.
+      `challenges`, `messages`, `blobs`. (Estructuras en memoria ✅ S19–S20; Postgres
+      pendiente de Docker.)
+- [x] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
+      temporal, claves de alias y `grantee` (S20; atestación DNS de grantees pendiente).
 - [x] `POST /v1/aliases`, `POST/GET policy`, `GET /.well-known/selo` (S19, en memoria;
       invitación/límite y autenticación RFC 9421 en la siguiente rodaja).
-- [ ] `POST /v1/messages`: validaciones (tamaño → firma → permiso → revocación → categoría
-      → cuota → idempotencia), clasificación por categoría, errores tipados.
-- [ ] Admisión `contact_requests`: `POST /admission/challenge` (PoW) + verificación;
-      `grants_only`; tamaño máximo de solicitud.
-- [ ] Contador de cuota atómico por permiso y periodo; `GET /usage` (`GET /usage`
-      básico ✅ S19 con cupo restante inicial; contadores atómicos con mensajes, siguiente).
-- [ ] `GET /inbox` paginado + `GET /events` (long-poll/SSE).
+- [x] `POST /v1/messages`: validaciones (tamaño → firma → permiso → revocación → categoría
+      → cuota → idempotencia), clasificación por categoría, errores tipados (S20, en memoria).
+- [x] Admisión `contact_requests`: `POST /admission/challenge` (PoW) + verificación;
+      `grants_only`; tamaño máximo de solicitud (S20).
+- [x] Contador de cuota atómico por permiso y periodo; `GET /usage` (S19–S20; atómico
+      bajo el lock de escritura del alias, en memoria).
+- [x] `GET /inbox` paginado + `GET /events` (S20: inbox dCBOR paginado y long-poll
+      básico; streaming SSE completo pendiente).
 - [x] `POST /grants`, `POST /revocations` (idempotentes, firmados) (S19; efecto
       inmediato al entregar mensajes llega con `POST /messages`).
-- [ ] Blobs: `POST/GET /v1/blobs`, URL opacas, TTL, cuotas, límites.
+- [ ] Blobs: `POST/GET /v1/blobs`, URL opacas, TTL, cuotas, límites. (`POST/GET` con
+      autorización ✅ S20 en memoria; TTL/cuotas con persistencia.)
 - [ ] Retención y borrado (entrega confirmada o TTL); `janitor`.
 - [ ] Rate limiting por IP/clave/alias, límites de cuerpo, timeouts, protección DoS básica.
 - [ ] Logs estructurados sin contenido ni asunto; `/healthz` (✅ S19); métricas Prometheus.

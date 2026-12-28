@@ -8,7 +8,134 @@ use selo_core::{
     PolicyState, Revocation, derive_alias,
 };
 use selo_relay::{AppState, router};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tower::util::ServiceExt;
+
+static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// Builds RFC 9421 headers for a test request signed by `key`.
+fn sign_headers(
+    method: &str,
+    uri: &str,
+    body: &[u8],
+    key: &ed25519_dalek::SigningKey,
+) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    use ed25519_dalek::Signer as _;
+    use sha2::{Digest as _, Sha256};
+
+    let (path, query) = match uri.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (uri, None),
+    };
+    let target_uri = format!("https://relay.example{path}");
+    let query_owned = query.map(|q| format!("?{q}"));
+    let content_digest = if body.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "sha-256=:{}:",
+            base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body))
+        ))
+    };
+    let created = now_unix();
+    let nonce_seq = NONCE_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let nonce = format!("nonce-{nonce_seq}");
+    let keyid = selo_core::base32::encode(&key.verifying_key().to_bytes());
+    let input = selo_core::SignatureBaseInput {
+        method,
+        target_uri: &target_uri,
+        query: query_owned.as_deref(),
+        date: "Tue, 29 Dec 2026 00:00:00 GMT",
+        content_digest: content_digest.as_deref(),
+        created,
+        expires: created + 300,
+        nonce: &nonce,
+        keyid: &keyid,
+    };
+    let base = selo_core::signature_base(&input);
+    let params = base.rsplit_once(": ").unwrap().1.to_owned();
+    let signature = key.sign(base.as_bytes()).to_bytes();
+    let mut headers = vec![
+        ("host".to_owned(), "relay.example".to_owned()),
+        ("signature-input".to_owned(), format!("sig1={params}")),
+        (
+            "signature".to_owned(),
+            format!(
+                "sig1=:{}:",
+                base64::engine::general_purpose::STANDARD.encode(signature)
+            ),
+        ),
+        (
+            "date".to_owned(),
+            "Tue, 29 Dec 2026 00:00:00 GMT".to_owned(),
+        ),
+    ];
+    if let Some(digest) = &content_digest {
+        headers.push(("content-digest".to_owned(), digest.clone()));
+    }
+    headers
+}
+
+async fn request_signed(
+    app: axum::Router,
+    method: &str,
+    uri: &str,
+    body: Vec<u8>,
+    key: &ed25519_dalek::SigningKey,
+) -> (StatusCode, Vec<u8>) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in sign_headers(method, uri, &body, key) {
+        builder = builder.header(name, value);
+    }
+    if !body.is_empty() {
+        builder = builder.header("content-type", "application/cbor");
+    }
+    let req = builder.body(Body::from(body)).unwrap();
+    let response = app.oneshot(req).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 10_000_000)
+        .await
+        .unwrap();
+    (status, bytes.to_vec())
+}
+
+fn submission_bytes(envelope: &selo_core::Envelope, pow: Option<u64>) -> Vec<u8> {
+    let mut entries = vec![(
+        selo_core::Value::Text("envelope".into()),
+        selo_core::Value::Bytes(envelope.to_bytes().unwrap()),
+    )];
+    if let Some(nonce) = pow {
+        entries.push((
+            selo_core::Value::Text("pow_solution".into()),
+            selo_core::Value::Unsigned(nonce),
+        ));
+    }
+    selo_core::encode(&selo_core::Value::Map(entries)).unwrap()
+}
+
+fn seal_test_envelope(
+    header: &mut selo_core::ClearHeader,
+    payload: &selo_core::Payload,
+    device_id: [u8; 16],
+    enc_pub: [u8; 32],
+) -> selo_core::Envelope {
+    selo_core::seal_envelope(
+        header,
+        payload,
+        &[(device_id, enc_pub)],
+        [7u8; 32],
+        [8u8; 24],
+    )
+    .unwrap()
+}
 
 fn fixture() -> ([u8; 16], selo_core::DerivedAlias, ed25519_dalek::SigningKey) {
     let root_seed = [3u8; 64];
@@ -24,6 +151,22 @@ fn signed_policy(
     key: &ed25519_dalek::SigningKey,
     serial: u64,
 ) -> AliasPolicy {
+    signed_policy_admission(
+        alias_id,
+        derived,
+        key,
+        serial,
+        selo_core::Admission::GrantsOnly,
+    )
+}
+
+fn signed_policy_admission(
+    alias_id: [u8; 16],
+    derived: &selo_core::DerivedAlias,
+    key: &ed25519_dalek::SigningKey,
+    serial: u64,
+    admission: selo_core::Admission,
+) -> AliasPolicy {
     AliasPolicy::signed(
         key,
         alias_id,
@@ -37,7 +180,7 @@ fn signed_policy(
             enc_pub: derived.agree_pub,
         }],
         vec![Category::Documents],
-        selo_core::Admission::GrantsOnly,
+        admission,
         PolicyLimits {
             max_message_bytes: 1_048_576,
             max_attachment_bytes: 10_485_760,
@@ -95,10 +238,12 @@ async fn discovery_health_and_alias_lifecycle() {
 
     let policy1 = signed_policy(alias_id, &derived, &key, 1);
     let bytes1 = policy1.to_bytes().unwrap();
-    let (status, _) = request(app.clone(), "POST", "/v1/aliases", bytes1.clone()).await;
+    let (status, _) =
+        request_signed(app.clone(), "POST", "/v1/aliases", bytes1.clone(), &key).await;
     assert_eq!(status, StatusCode::CREATED);
 
-    let (status, _) = request(app.clone(), "POST", "/v1/aliases", bytes1.clone()).await;
+    let (status, _) =
+        request_signed(app.clone(), "POST", "/v1/aliases", bytes1.clone(), &key).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     let (status, body) = request(
@@ -112,21 +257,23 @@ async fn discovery_health_and_alias_lifecycle() {
     assert_eq!(body, bytes1);
 
     let policy2 = signed_policy(alias_id, &derived, &key, 2);
-    let (status, _) = request(
+    let (status, _) = request_signed(
         app.clone(),
         "POST",
         &format!("/v1/aliases/{alias_text}/policy"),
         policy2.to_bytes().unwrap(),
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
     // Replaying serial 2 conflicts.
-    let (status, _) = request(
+    let (status, _) = request_signed(
         app.clone(),
         "POST",
         &format!("/v1/aliases/{alias_text}/policy"),
         policy2.to_bytes().unwrap(),
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -138,13 +285,14 @@ async fn grant_registration_revocation_and_usage() {
     let app = router(AppState::new("relay.example"));
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
-    let (status, _) = request(
+    let (status, _) = request_signed(
         app.clone(),
         "POST",
         "/v1/aliases",
         signed_policy(alias_id, &derived, &key, 1)
             .to_bytes()
             .unwrap(),
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -170,45 +318,345 @@ async fn grant_registration_revocation_and_usage() {
     .unwrap();
     let grant_bytes = grant.to_bytes().unwrap();
 
-    let (status, _) = request(
+    let (status, _) = request_signed(
         app.clone(),
         "POST",
         &format!("/v1/aliases/{alias_text}/grants"),
         grant_bytes.clone(),
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
 
     // Idempotent re-registration of the identical grant.
-    let (status, _) = request(
+    let (status, _) = request_signed(
         app.clone(),
         "POST",
         &format!("/v1/aliases/{alias_text}/grants"),
         grant_bytes,
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
     let revocation =
         Revocation::signed(&key, alias_id, grant.grant_id, 1_767_312_000, None).unwrap();
-    let (status, _) = request(
+    let (status, _) = request_signed(
         app.clone(),
         "POST",
         &format!("/v1/aliases/{alias_text}/revocations"),
         revocation.to_bytes().unwrap(),
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
 
-    let (status, body) = request(
+    let (status, body) = request_signed(
         app.clone(),
         "GET",
         &format!("/v1/aliases/{alias_text}/usage"),
         vec![],
+        &key,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let usage: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(usage["grants"][0]["revoked"], true);
     assert_eq!(usage["grants"][0]["max_messages"], 10);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn message_flow_grant_quota_idempotency_inbox_events() {
+    let (alias_id, derived, key) = fixture();
+    let app = router(AppState::new("relay.example"));
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        signed_policy(alias_id, &derived, &key, 1)
+            .to_bytes()
+            .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    let sender_pub = sender_key.verifying_key().to_bytes();
+    let grant = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Key { pubkey: sender_pub },
+        Category::Documents,
+        GrantConstraints {
+            max_messages: 1,
+            period_days: 30,
+            rate_per_day: 10,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        1_767_225_600,
+        1_798_761_600,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        grant.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let build_submission = |message_id: [u8; 16]| {
+        let mut header = selo_core::ClearHeader {
+            message_id,
+            alias_id,
+            domain: "relay.example".to_owned(),
+            created_at: now_unix(),
+            expires_at: None,
+            kind: selo_core::MessageKind::Message,
+            content_size: 0,
+            grant_id: Some(grant.grant_id),
+            provenance: None,
+            admission: None,
+            blobs: vec![],
+        };
+        let payload = selo_core::Payload {
+            sender: selo_core::Sender::Key {
+                pubkey: sender_pub,
+                display: None,
+            },
+            subject: "Invoice".to_owned(),
+            text: "hello".to_owned(),
+            html_sanitized: None,
+            attachments: vec![],
+            thread_id: None,
+            reply_to: None,
+            created_at: now_unix(),
+            legacy: None,
+        };
+        let mut envelope = seal_test_envelope(&mut header, &payload, [1u8; 16], derived.agree_pub);
+        envelope.sender_signature =
+            Some(selo_core::sign_sender(&header, &envelope.ciphertext, &sender_key).unwrap());
+        submission_bytes(&envelope, None)
+    };
+
+    let submission = build_submission([42u8; 16]);
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        submission.clone(),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "body: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let accepted: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(accepted["space"], "documents");
+
+    // Idempotent retry: same envelope, fresh request signature.
+    let (status, _) =
+        request_signed(app.clone(), "POST", "/v1/messages", submission, &sender_key).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    // Second distinct message exceeds max_messages = 1.
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        build_submission([43u8; 16]),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(String::from_utf8_lossy(&body).contains("quota_exceeded"));
+
+    // Unsigned submission is rejected before anything else.
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        build_submission([44u8; 16]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Inbox returns the one stored envelope; events reports it.
+    let (status, body) = request_signed(
+        app.clone(),
+        "GET",
+        &format!("/v1/aliases/{alias_text}/inbox?since=0&limit=10"),
+        vec![],
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let decoded = selo_core::decode_strict(&body).unwrap();
+    let selo_core::Value::Map(entries) = decoded else {
+        panic!("inbox response is not a map");
+    };
+    let messages = entries
+        .iter()
+        .find(|(k, _)| matches!(k, selo_core::Value::Text(k) if k == "messages"))
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    let selo_core::Value::Array(items) = messages else {
+        panic!("messages is not an array");
+    };
+    assert_eq!(items.len(), 1);
+
+    let (status, body) = request_signed(
+        app.clone(),
+        "GET",
+        &format!("/v1/aliases/{alias_text}/events?since=0&timeout=0"),
+        vec![],
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(events["events"].as_array().unwrap().len(), 1);
+    assert_eq!(events["next_since"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn contact_request_pow_flow() {
+    let root_seed = [3u8; 64];
+    let alias_id = [8u8; 16];
+    let derived = derive_alias(&root_seed, &alias_id);
+    let key = selo_core::alias_signing_key(&derived);
+    let app = router(AppState::new("relay.example"));
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+
+    let policy = signed_policy_admission(
+        alias_id,
+        &derived,
+        &key,
+        1,
+        selo_core::Admission::ContactRequests { pow_difficulty: 8 },
+    );
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        policy.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/admission/challenge"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let challenge_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let challenge_id: [u8; 32] =
+        selo_core::base32::decode(challenge_json["challenge_id"].as_str().unwrap()).unwrap();
+    let solution = selo_core::find_pow_solution(&challenge_id, &alias_id, 8, 1_000_000).unwrap();
+
+    let build = |message_id: [u8; 16]| {
+        let mut header = selo_core::ClearHeader {
+            message_id,
+            alias_id,
+            domain: "relay.example".to_owned(),
+            created_at: now_unix(),
+            expires_at: None,
+            kind: selo_core::MessageKind::ContactRequest,
+            content_size: 0,
+            grant_id: None,
+            provenance: None,
+            admission: Some(selo_core::AdmissionRef { challenge_id }),
+            blobs: vec![],
+        };
+        let payload = selo_core::Payload {
+            sender: selo_core::Sender::Declared {
+                address: "someone@example.com".to_owned(),
+                display: None,
+            },
+            subject: "Hello".to_owned(),
+            text: "hi".to_owned(),
+            html_sanitized: None,
+            attachments: vec![],
+            thread_id: None,
+            reply_to: None,
+            created_at: now_unix(),
+            legacy: None,
+        };
+        let envelope = seal_test_envelope(&mut header, &payload, [2u8; 16], derived.agree_pub);
+        submission_bytes(&envelope, Some(solution))
+    };
+
+    let submission = build([51u8; 16]);
+    let (status, body) = request(app.clone(), "POST", "/v1/messages", submission.clone()).await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "body: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let accepted: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(accepted["space"], "Quarantine");
+
+    // Idempotent retry succeeds even though the challenge is now used.
+    let (status, _) = request(app.clone(), "POST", "/v1/messages", submission).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    // Reusing the consumed challenge for a new message fails.
+    let (status, body) = request(app.clone(), "POST", "/v1/messages", build([52u8; 16])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body).contains("pow_invalid"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn blob_upload_download_and_auth() {
+    let app = router(AppState::new("relay.example"));
+    let uploader = ed25519_dalek::SigningKey::from_bytes(&[11u8; 32]);
+    let (blob_id, ciphertext) = selo_core::encrypt_blob(b"blobby", &[4u8; 32], &[5u8; 24]).unwrap();
+    let blob_text = selo_core::base32::encode(&blob_id);
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/blobs/{blob_text}"),
+        ciphertext.clone(),
+        &uploader,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = request_signed(
+        app.clone(),
+        "GET",
+        &format!("/v1/blobs/{blob_text}"),
+        vec![],
+        &uploader,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, ciphertext);
+
+    let (status, _) = request(
+        app.clone(),
+        "GET",
+        &format!("/v1/blobs/{blob_text}"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

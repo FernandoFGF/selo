@@ -1,27 +1,52 @@
 //! `selo-relay` (`selod`): the SELO reference relay server (RFC-0004).
 //!
-//! Phase 3 skeleton slice: discovery, alias registration/publication,
-//! grant/revocation registration and usage — with object signatures
-//! verified via `selo-core`. State is in-memory for now; Postgres
-//! persistence, RFC 9421 request authentication, message endpoints,
-//! PoW admission, blobs and the janitor land in the following slices.
-//! The relay never sees plaintext, never handles money (ADR-0003), and
-//! never signs for users.
+//! Phase 3: RFC 9421 request authentication with roles, alias registry
+//! and signed policies, grant/revocation registration, message delivery
+//! with admission (grants / PoW contact requests), atomic quota counters,
+//! idempotency, inbox/events, usage and encrypted blobs. State is held
+//! in memory behind the handlers for now; Postgres persistence (sqlx)
+//! and S3 blob storage land in the next slice behind the same API.
+//! Domain attestation DNS lookups for `domain`/`bridge` grantees are
+//! also deferred to that slice (grantee key matching is enforced here).
+//! The relay never sees plaintext and never handles money (ADR-0003).
+
+pub mod auth;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use rand::RngCore;
 use serde_json::{Value as JsonValue, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 
-use selo_core::base32::decode_alias_id;
-use selo_core::{AliasPolicy, Grant, Revocation};
+use selo_core::base32::{decode, decode_alias_id, encode as base32_encode};
+use selo_core::{
+    AliasPolicy, ClearHeader, Envelope, Grant, Grantee, MessageKind, Provenance, Revocation,
+    pow_valid,
+};
+
+/// A stored PoW challenge (RFC-0004 §4.2).
+struct Challenge {
+    difficulty: u32,
+    expires_at: u64,
+    used: bool,
+}
+
+/// A stored envelope with its server-assigned sequence and space.
+struct StoredMessage {
+    seq: u64,
+    envelope_bytes: Vec<u8>,
+    sha256: [u8; 32],
+    space: String,
+    kind: &'static str,
+}
 
 /// Stored per-alias relay state (in-memory skeleton).
 pub struct StoredAlias {
@@ -29,6 +54,19 @@ pub struct StoredAlias {
     doc: Vec<u8>,
     grants: HashMap<[u8; 32], Grant>,
     revocations: HashSet<[u8; 32]>,
+    usage_periods: HashMap<([u8; 32], u64), u64>,
+    grant_timestamps: HashMap<[u8; 32], Vec<u64>>,
+    challenges: HashMap<[u8; 32], Challenge>,
+    messages: Vec<StoredMessage>,
+    message_index: HashMap<([u8; 16], [u8; 16]), usize>,
+    device_progress: HashMap<[u8; 32], u64>,
+}
+
+/// A stored encrypted blob.
+struct StoredBlob {
+    ciphertext: Vec<u8>,
+    uploader: [u8; 32],
+    alias_id: Option<[u8; 16]>,
 }
 
 /// Shared relay state.
@@ -37,6 +75,8 @@ pub struct AppState {
     /// This relay's authoritative domain.
     pub domain: String,
     aliases: Arc<RwLock<HashMap<[u8; 16], StoredAlias>>>,
+    blobs: Arc<RwLock<HashMap<[u8; 32], StoredBlob>>>,
+    nonces: Arc<Mutex<HashMap<(String, String), u64>>>,
 }
 
 impl AppState {
@@ -45,7 +85,28 @@ impl AppState {
         Self {
             domain: domain.into(),
             aliases: Arc::new(RwLock::new(HashMap::new())),
+            blobs: Arc::new(RwLock::new(HashMap::new())),
+            nonces: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Records a nonce until `expires`; returns false if already seen
+    /// (replay). Expired entries are purged opportunistically.
+    pub(crate) fn try_record_nonce(
+        &self,
+        keyid: &str,
+        nonce: &str,
+        expires: u64,
+        now: u64,
+    ) -> bool {
+        let mut seen = self.nonces.lock().expect("nonce lock poisoned");
+        seen.retain(|_, exp| *exp > now);
+        let key = (keyid.to_owned(), nonce.to_owned());
+        if seen.contains_key(&key) {
+            return false;
+        }
+        seen.insert(key, expires);
+        true
     }
 }
 
@@ -53,15 +114,30 @@ fn error(status: StatusCode, code: &str) -> Response {
     (status, Json(json!({"code": code, "message": code}))).into_response()
 }
 
+fn error_details(status: StatusCode, code: &str, details: JsonValue) -> Response {
+    (
+        status,
+        Json(json!({"code": code, "message": code, "details": details})),
+    )
+        .into_response()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(bytes);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
 }
 
 fn parse_path_alias(id: &str) -> Option<[u8; 16]> {
     decode_alias_id(id).ok()
 }
 
-/// Builds the HTTP router (RFC-0004 subset, Phase 3 skeleton).
+/// Builds the HTTP router (RFC-0004 subset, Phase 3).
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
@@ -74,6 +150,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/aliases/{id}/grants", post(register_grant))
         .route("/v1/aliases/{id}/revocations", post(register_revocation))
         .route("/v1/aliases/{id}/usage", get(usage))
+        .route(
+            "/v1/aliases/{id}/admission/challenge",
+            post(create_challenge),
+        )
+        .route("/v1/messages", post(submit_message))
+        .route("/v1/aliases/{id}/inbox", get(inbox))
+        .route("/v1/aliases/{id}/events", get(events))
+        .route("/v1/blobs/{blob_id}", post(upload_blob).get(download_blob))
         .layer(DefaultBodyLimit::max(1_048_576))
         .with_state(state)
 }
@@ -90,6 +174,64 @@ async fn discovery(State(state): State<AppState>) -> Json<JsonValue> {
     }))
 }
 
+// ---------------------------------------------------------------------------
+// Authorization helpers
+// ---------------------------------------------------------------------------
+
+async fn stored_sign_pub(state: &AppState, alias_id: &[u8; 16]) -> Option<[u8; 32]> {
+    state
+        .aliases
+        .read()
+        .await
+        .get(alias_id)
+        .map(|stored| stored.policy.sign_pub)
+}
+
+/// Verifies the request signature and that the signer is the alias key.
+async fn require_owner_alias(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &Method,
+    uri: &Uri,
+    body: &[u8],
+    alias_id: &[u8; 16],
+) -> Result<auth::AuthInfo, Response> {
+    let expected = stored_sign_pub(state, alias_id)
+        .await
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "alias_not_found"))?;
+    let info = auth::verify_request(state, headers, method.as_str(), uri, body)?;
+    if info.pubkey != expected {
+        return Err(error(StatusCode::UNAUTHORIZED, "authentication_failed"));
+    }
+    Ok(info)
+}
+
+/// Verifies the request signature and that the signer is the alias key or
+/// a device key in the current policy (read/sync operations).
+async fn require_owner_any(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &Method,
+    uri: &Uri,
+    body: &[u8],
+    alias_id: &[u8; 16],
+) -> Result<auth::AuthInfo, Response> {
+    let allowed: Vec<[u8; 32]> = {
+        let aliases = state.aliases.read().await;
+        let Some(stored) = aliases.get(alias_id) else {
+            return Err(error(StatusCode::NOT_FOUND, "alias_not_found"));
+        };
+        let mut keys = vec![stored.policy.sign_pub];
+        keys.extend(stored.policy.devices.iter().map(|d| d.sign_pub));
+        keys
+    };
+    let info = auth::verify_request(state, headers, method.as_str(), uri, body)?;
+    if !allowed.contains(&info.pubkey) {
+        return Err(error(StatusCode::UNAUTHORIZED, "authentication_failed"));
+    }
+    Ok(info)
+}
+
 fn validate_policy_shape(
     state: &AppState,
     policy: &AliasPolicy,
@@ -102,11 +244,28 @@ fn validate_policy_shape(
         .map_err(|_| error(StatusCode::FORBIDDEN, "invalid_signature"))
 }
 
-async fn register_alias(State(state): State<AppState>, body: Bytes) -> Response {
+// ---------------------------------------------------------------------------
+// Alias registry / policy
+// ---------------------------------------------------------------------------
+
+async fn register_alias(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let auth = match auth::verify_request(&state, &headers, method.as_str(), &uri, &body) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let policy = match AliasPolicy::from_bytes(&body) {
         Ok(p) => p,
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_object"),
     };
+    if auth.pubkey != policy.sign_pub {
+        return error(StatusCode::UNAUTHORIZED, "authentication_failed");
+    }
     if let Err(resp) = validate_policy_shape(&state, &policy) {
         return resp;
     }
@@ -125,6 +284,12 @@ async fn register_alias(State(state): State<AppState>, body: Bytes) -> Response 
             doc: body.to_vec(),
             grants: HashMap::new(),
             revocations: HashSet::new(),
+            usage_periods: HashMap::new(),
+            grant_timestamps: HashMap::new(),
+            challenges: HashMap::new(),
+            messages: Vec::new(),
+            message_index: HashMap::new(),
+            device_progress: HashMap::new(),
         },
     );
     (
@@ -152,11 +317,18 @@ async fn get_policy(State(state): State<AppState>, Path(id): Path<String>) -> Re
 async fn publish_policy(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
     body: Bytes,
 ) -> Response {
     let Some(alias_id) = parse_path_alias(&id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
+    if let Err(resp) = require_owner_alias(&state, &headers, &method, &uri, &body, &alias_id).await
+    {
+        return resp;
+    }
     let policy = match AliasPolicy::from_bytes(&body) {
         Ok(p) => p,
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_object"),
@@ -171,9 +343,6 @@ async fn publish_policy(
     let Some(stored) = aliases.get_mut(&alias_id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
-    if policy.sign_pub != stored.policy.sign_pub {
-        return error(StatusCode::FORBIDDEN, "invalid_signature");
-    }
     if policy.policy_serial <= stored.policy.policy_serial {
         return error(StatusCode::CONFLICT, "conflict");
     }
@@ -183,14 +352,25 @@ async fn publish_policy(
     (StatusCode::OK, Json(json!({"policy_serial": serial}))).into_response()
 }
 
+// ---------------------------------------------------------------------------
+// Grants, revocations, usage
+// ---------------------------------------------------------------------------
+
 async fn register_grant(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
     body: Bytes,
 ) -> Response {
     let Some(alias_id) = parse_path_alias(&id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
+    if let Err(resp) = require_owner_alias(&state, &headers, &method, &uri, &body, &alias_id).await
+    {
+        return resp;
+    }
     let grant = match Grant::from_bytes(&body) {
         Ok(g) => g,
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_object"),
@@ -230,11 +410,18 @@ async fn register_grant(
 async fn register_revocation(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
     body: Bytes,
 ) -> Response {
     let Some(alias_id) = parse_path_alias(&id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
+    if let Err(resp) = require_owner_alias(&state, &headers, &method, &uri, &body, &alias_id).await
+    {
+        return resp;
+    }
     let revocation = match Revocation::from_bytes(&body) {
         Ok(r) => r,
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_object"),
@@ -255,10 +442,32 @@ async fn register_revocation(
     (status, Json(json!({"grant_id": hex(&revocation.grant_id)}))).into_response()
 }
 
-async fn usage(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+/// Current quota period start and length for a grant at `now`.
+fn period_bounds(grant: &Grant, now: u64) -> Option<(u64, u64)> {
+    let period_len = grant.constraints.period_days.checked_mul(86_400)?;
+    if period_len == 0 || now < grant.not_before {
+        return None;
+    }
+    let index = (now - grant.not_before) / period_len;
+    let start = grant.not_before + index * period_len;
+    Some((start, period_len))
+}
+
+async fn usage(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
     let Some(alias_id) = parse_path_alias(&id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
+    if let Err(resp) = require_owner_any(&state, &headers, &method, &uri, &body, &alias_id).await {
+        return resp;
+    }
+    let now = auth::now_unix();
     let aliases = state.aliases.read().await;
     let Some(stored) = aliases.get(&alias_id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
@@ -269,14 +478,27 @@ async fn usage(State(state): State<AppState>, Path(id): Path<String>) -> Respons
         .iter()
         .filter_map(|gid| stored.grants.get(gid))
         .map(|g| {
+            let (period_start, count) = match period_bounds(g, now) {
+                Some((start, _)) => (
+                    start,
+                    stored
+                        .usage_periods
+                        .get(&(g.grant_id, start))
+                        .copied()
+                        .unwrap_or(0),
+                ),
+                None => (g.not_before, 0),
+            };
             json!({
                 "grant_id": hex(&g.grant_id),
                 "category": g.category.as_str(),
                 "revoked": stored.revocations.contains(&g.grant_id),
+                "not_before": g.not_before,
                 "not_after": g.not_after,
+                "period_start": period_start,
+                "count": count,
                 "max_messages": g.constraints.max_messages,
-                "count": 0,
-                "remaining_in_period": g.constraints.max_messages,
+                "remaining_in_period": g.constraints.max_messages.saturating_sub(count),
             })
         })
         .collect();
@@ -286,4 +508,589 @@ async fn usage(State(state): State<AppState>, Path(id): Path<String>) -> Respons
         "grants": grants,
     }))
     .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Admission challenges (PoW)
+// ---------------------------------------------------------------------------
+
+async fn create_challenge(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(alias_id) = parse_path_alias(&id) else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    let admission = {
+        let aliases = state.aliases.read().await;
+        match aliases.get(&alias_id) {
+            Some(stored) => stored.policy.admission.clone(),
+            None => return error(StatusCode::NOT_FOUND, "alias_not_found"),
+        }
+    };
+    let difficulty = match admission {
+        selo_core::Admission::ContactRequests { pow_difficulty } => pow_difficulty as u32,
+        selo_core::Admission::GrantsOnly => {
+            return error(StatusCode::CONFLICT, "admission_required");
+        }
+        selo_core::Admission::Extension { .. } => {
+            return error(StatusCode::CONFLICT, "extension_required");
+        }
+    };
+    let mut challenge_id = [0u8; 32];
+    rand::rng().fill_bytes(&mut challenge_id);
+    let expires_at = auth::now_unix() + 600;
+    let mut aliases = state.aliases.write().await;
+    let Some(stored) = aliases.get_mut(&alias_id) else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    stored.challenges.insert(
+        challenge_id,
+        Challenge {
+            difficulty,
+            expires_at,
+            used: false,
+        },
+    );
+    Json(json!({
+        "challenge_id": base32_encode(&challenge_id),
+        "difficulty": difficulty,
+        "expires_at": expires_at,
+    }))
+    .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Message submission (RFC-0004 §4.3)
+// ---------------------------------------------------------------------------
+
+fn wrapper_field<'a>(
+    entries: &'a [(selo_core::Value, selo_core::Value)],
+    key: &str,
+) -> Option<&'a selo_core::Value> {
+    entries
+        .iter()
+        .find(|(k, _)| matches!(k, selo_core::Value::Text(k) if k == key))
+        .map(|(_, v)| v)
+}
+
+async fn submit_message(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    // Parse the wrapper {"envelope": bytes, "pow_solution": uint?}.
+    let wrapper = match selo_core::decode_strict(&body) {
+        Ok(selo_core::Value::Map(entries)) => entries,
+        _ => return error(StatusCode::BAD_REQUEST, "invalid_object"),
+    };
+    let envelope_bytes = match wrapper_field(&wrapper, "envelope") {
+        Some(selo_core::Value::Bytes(b)) => b.clone(),
+        _ => return error(StatusCode::BAD_REQUEST, "invalid_object"),
+    };
+    let pow_solution = match wrapper_field(&wrapper, "pow_solution") {
+        Some(selo_core::Value::Unsigned(n)) => Some(*n),
+        Some(_) => return error(StatusCode::BAD_REQUEST, "invalid_object"),
+        None => None,
+    };
+    let envelope = match Envelope::from_bytes(&envelope_bytes) {
+        Ok(e) => e,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_object"),
+    };
+    let header: &ClearHeader = &envelope.clear_header;
+    if header.content_size as usize != envelope.ciphertext.len() {
+        return error(StatusCode::BAD_REQUEST, "invalid_object");
+    }
+
+    // Authentication: required for grant deliveries; optional (but
+    // verified if present) for PoW contact requests.
+    let auth_pub: Option<[u8; 32]> = match header.kind {
+        MessageKind::Message => {
+            match auth::verify_request(&state, &headers, method.as_str(), &uri, &body) {
+                Ok(info) => Some(info.pubkey),
+                Err(resp) => return resp,
+            }
+        }
+        MessageKind::ContactRequest => {
+            if headers.contains_key("signature-input") {
+                match auth::verify_request(&state, &headers, method.as_str(), &uri, &body) {
+                    Ok(info) => Some(info.pubkey),
+                    Err(resp) => return resp,
+                }
+            } else {
+                None
+            }
+        }
+    };
+
+    let now = auth::now_unix();
+    let envelope_sha = sha256(&envelope_bytes);
+
+    // The write lock spans idempotency, quota counters, challenge
+    // consumption and insertion: one atomic decision (RFC-0004 §4.3).
+    let mut aliases = state.aliases.write().await;
+    let Some(stored) = aliases.get_mut(&header.alias_id) else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    if stored.policy.state != selo_core::PolicyState::Active {
+        return error(StatusCode::CONFLICT, "alias_disabled");
+    }
+    if header.domain != stored.policy.domain {
+        return error(StatusCode::FORBIDDEN, "grant_invalid");
+    }
+    let size_cap = match header.kind {
+        MessageKind::Message => stored.policy.limits.max_message_bytes,
+        MessageKind::ContactRequest => stored.policy.limits.contact_request_max_bytes,
+    };
+    if header.content_size > size_cap {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+    }
+
+    // Idempotency before quota / challenge consumption.
+    if let Some(&idx) = stored
+        .message_index
+        .get(&(header.alias_id, header.message_id))
+    {
+        let existing = &stored.messages[idx];
+        if existing.sha256 != envelope_sha {
+            return error(StatusCode::CONFLICT, "conflict");
+        }
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "message_id": base32_encode(&header.message_id),
+                "space": existing.space,
+            })),
+        )
+            .into_response();
+    }
+
+    // Referenced blobs must exist (checked before consuming quota/proof).
+    {
+        let blobs = state.blobs.read().await;
+        for blob_id in &header.blobs {
+            match blobs.get(blob_id) {
+                None => return error(StatusCode::NOT_FOUND, "blob_not_found"),
+                Some(blob)
+                    if blob.uploader != auth_pub.unwrap_or([0u8; 32])
+                        && blob.alias_id != Some(header.alias_id) =>
+                {
+                    return error(StatusCode::NOT_FOUND, "blob_not_found");
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    let space: String = match header.kind {
+        MessageKind::Message => {
+            let Some(grant_id) = header.grant_id else {
+                return error(StatusCode::FORBIDDEN, "grant_invalid");
+            };
+            let Some(grant) = stored.grants.get(&grant_id).cloned() else {
+                return error(StatusCode::FORBIDDEN, "grant_invalid");
+            };
+            if grant.verify().is_err()
+                || grant.alias_id != header.alias_id
+                || grant.issuer_pub != stored.policy.sign_pub
+                || grant.domain != header.domain
+                || grant.relay != stored.policy.relay_url
+            {
+                return error(StatusCode::FORBIDDEN, "grant_invalid");
+            }
+            if !stored.policy.accepted_categories.contains(&grant.category) {
+                return error(StatusCode::FORBIDDEN, "category_not_allowed");
+            }
+            if now + 300 < grant.not_before || now > grant.not_after {
+                return error(StatusCode::FORBIDDEN, "grant_expired");
+            }
+            if stored.revocations.contains(&grant_id) {
+                return error(StatusCode::FORBIDDEN, "grant_revoked");
+            }
+            let grantee_pub = match &grant.grantee {
+                Grantee::Key { pubkey } => *pubkey,
+                Grantee::Domain { key, .. } => *key,
+                Grantee::Bridge { key, .. } => *key,
+            };
+            if auth_pub != Some(grantee_pub) {
+                return error(StatusCode::UNAUTHORIZED, "authentication_failed");
+            }
+            let Some(sig) = envelope.sender_signature else {
+                return error(StatusCode::FORBIDDEN, "grant_invalid");
+            };
+            if selo_core::verify_sender(header, &envelope.ciphertext, &grantee_pub, &sig).is_err() {
+                return error(StatusCode::FORBIDDEN, "grant_invalid");
+            }
+
+            // Legacy-bridge provenance classification (RFC-0002 §5).
+            let mut assigned = grant.category.as_str().to_owned();
+            if let Some(Provenance::LegacyBridge(prov)) = &header.provenance {
+                let eligible = matches!(&grant.grantee, Grantee::Bridge { domain, key } if *domain == prov.bridge_domain && *key == grantee_pub)
+                    && prov.verify_signature(&grantee_pub).is_ok()
+                    && prov.dmarc == "pass"
+                    && (prov.spf == "pass" || prov.dkim == "pass")
+                    && grant.constraints.delegation.as_ref().is_some_and(|d| {
+                        d.legacy_senders.iter().any(|addr| {
+                            sha256(addr.to_lowercase().as_bytes()) == prov.legacy_from_hash
+                        })
+                    });
+                if !eligible {
+                    assigned = "Quarantine".to_owned();
+                }
+            }
+
+            // Quota: atomic period counter + rolling daily rate.
+            let Some((period_start, period_len)) = period_bounds(&grant, now) else {
+                return error(StatusCode::FORBIDDEN, "grant_invalid");
+            };
+            let count = stored
+                .usage_periods
+                .get(&(grant_id, period_start))
+                .copied()
+                .unwrap_or(0);
+            if count >= grant.constraints.max_messages {
+                return error_details(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "quota_exceeded",
+                    json!({"reset_at": period_start + period_len}),
+                );
+            }
+            let timestamps = stored.grant_timestamps.entry(grant_id).or_default();
+            timestamps.retain(|ts| *ts + 86_400 > now);
+            if timestamps.len() as u64 >= grant.constraints.rate_per_day {
+                let reset_at = timestamps.first().copied().unwrap_or(now) + 86_400;
+                return error_details(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "quota_exceeded",
+                    json!({"reset_at": reset_at}),
+                );
+            }
+            if let Some(max_bytes) = grant.constraints.max_message_bytes
+                && header.content_size > max_bytes
+            {
+                return error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+            }
+            *stored
+                .usage_periods
+                .entry((grant_id, period_start))
+                .or_insert(0) += 1;
+            timestamps.push(now);
+            assigned
+        }
+        MessageKind::ContactRequest => {
+            match &stored.policy.admission {
+                selo_core::Admission::GrantsOnly => {
+                    return error(StatusCode::CONFLICT, "admission_required");
+                }
+                selo_core::Admission::Extension { .. } => {
+                    return error(StatusCode::CONFLICT, "extension_required");
+                }
+                selo_core::Admission::ContactRequests { .. } => {}
+            }
+            let Some(admission) = &header.admission else {
+                return error(StatusCode::CONFLICT, "admission_required");
+            };
+            let Some(challenge) = stored.challenges.get(&admission.challenge_id) else {
+                return error(StatusCode::GONE, "pow_expired");
+            };
+            if now > challenge.expires_at {
+                return error(StatusCode::GONE, "pow_expired");
+            }
+            if challenge.used {
+                return error(StatusCode::FORBIDDEN, "pow_invalid");
+            }
+            let Some(solution) = pow_solution else {
+                return error(StatusCode::CONFLICT, "admission_required");
+            };
+            if !pow_valid(
+                &admission.challenge_id,
+                &header.alias_id,
+                solution,
+                challenge.difficulty,
+            ) {
+                return error(StatusCode::FORBIDDEN, "pow_invalid");
+            }
+            if let Some(ch) = stored.challenges.get_mut(&admission.challenge_id) {
+                ch.used = true;
+            }
+            "Quarantine".to_owned()
+        }
+    };
+
+    // Associate blobs with this alias, then insert the message.
+    {
+        let mut blobs = state.blobs.write().await;
+        for blob_id in &header.blobs {
+            if let Some(blob) = blobs.get_mut(blob_id) {
+                blob.alias_id = Some(header.alias_id);
+            }
+        }
+    }
+    // Re-acquire mutable stored alias (blobs lock released above does not
+    // affect the aliases guard, but keep the borrow checker simple).
+    let seq = stored.messages.len() as u64 + 1;
+    stored.messages.push(StoredMessage {
+        seq,
+        envelope_bytes,
+        sha256: envelope_sha,
+        space: space.clone(),
+        kind: header.kind.as_str(),
+    });
+    let index = stored.messages.len() - 1;
+    stored
+        .message_index
+        .insert((header.alias_id, header.message_id), index);
+
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "message_id": base32_encode(&header.message_id),
+            "space": space,
+        })),
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Inbox / events
+// ---------------------------------------------------------------------------
+
+fn parse_query_u64(query: &HashMap<String, String>, key: &str, default: u64) -> Option<u64> {
+    match query.get(key) {
+        Some(v) => v.parse().ok(),
+        None => Some(default),
+    }
+}
+
+async fn inbox(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let Some(alias_id) = parse_path_alias(&id) else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    let auth = match require_owner_any(&state, &headers, &method, &uri, &body, &alias_id).await {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    let (Some(since), Some(limit)) = (
+        parse_query_u64(&query, "since", 0),
+        parse_query_u64(&query, "limit", 100),
+    ) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_object");
+    };
+    let limit = limit.clamp(1, 1000);
+
+    let (entries, next_since) = {
+        let aliases = state.aliases.read().await;
+        let Some(stored) = aliases.get(&alias_id) else {
+            return error(StatusCode::NOT_FOUND, "alias_not_found");
+        };
+        let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
+        for msg in stored
+            .messages
+            .iter()
+            .filter(|m| m.seq > since)
+            .take(limit as usize)
+        {
+            out.push((msg.seq, msg.envelope_bytes.clone()));
+        }
+        let next = out.last().map(|(seq, _)| *seq).unwrap_or(since);
+        (out, next)
+    };
+
+    {
+        let mut aliases = state.aliases.write().await;
+        if let Some(stored) = aliases.get_mut(&alias_id) {
+            let progress = stored.device_progress.entry(auth.pubkey).or_insert(0);
+            *progress = (*progress).max(next_since);
+        }
+    }
+
+    let messages: Vec<selo_core::Value> = entries
+        .iter()
+        .map(|(seq, env)| {
+            selo_core::Value::Map(vec![
+                (
+                    selo_core::Value::Text("seq".into()),
+                    selo_core::Value::Unsigned(*seq),
+                ),
+                (
+                    selo_core::Value::Text("envelope".into()),
+                    selo_core::Value::Bytes(env.clone()),
+                ),
+            ])
+        })
+        .collect();
+    let payload = selo_core::Value::Map(vec![
+        (
+            selo_core::Value::Text("messages".into()),
+            selo_core::Value::Array(messages),
+        ),
+        (
+            selo_core::Value::Text("next_since".into()),
+            selo_core::Value::Unsigned(next_since),
+        ),
+    ]);
+    match selo_core::encode(&payload) {
+        Ok(bytes) => (
+            [(axum::http::header::CONTENT_TYPE, "application/cbor")],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "invalid_object"),
+    }
+}
+
+async fn events(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let Some(alias_id) = parse_path_alias(&id) else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    if let Err(resp) = require_owner_any(&state, &headers, &method, &uri, &body, &alias_id).await {
+        return resp;
+    }
+    let (Some(since), Some(timeout)) = (
+        parse_query_u64(&query, "since", 0),
+        parse_query_u64(&query, "timeout", 0),
+    ) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_object");
+    };
+    let timeout = timeout.min(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
+    loop {
+        let collected: Vec<JsonValue> = {
+            let aliases = state.aliases.read().await;
+            match aliases.get(&alias_id) {
+                Some(stored) => stored
+                    .messages
+                    .iter()
+                    .filter(|m| m.seq > since)
+                    .map(|m| json!({"seq": m.seq, "space": m.space, "kind": m.kind}))
+                    .collect(),
+                None => return error(StatusCode::NOT_FOUND, "alias_not_found"),
+            }
+        };
+        let next_since = collected
+            .last()
+            .and_then(|e| e["seq"].as_u64())
+            .unwrap_or(since);
+        if !collected.is_empty() || std::time::Instant::now() >= deadline {
+            return Json(json!({"events": collected, "next_since": next_since})).into_response();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Blobs
+// ---------------------------------------------------------------------------
+
+async fn upload_blob(
+    State(state): State<AppState>,
+    Path(blob_id_text): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let Some(blob_id) = decode::<32>(&blob_id_text).ok() else {
+        return error(StatusCode::NOT_FOUND, "blob_not_found");
+    };
+    let auth = match auth::verify_request(&state, &headers, method.as_str(), &uri, &body) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    let mut blobs = state.blobs.write().await;
+    if let Some(existing) = blobs.get(&blob_id) {
+        if existing.ciphertext == body.as_ref() {
+            return (
+                StatusCode::OK,
+                Json(
+                    json!({"blob_id": base32_encode(&blob_id), "size": existing.ciphertext.len()}),
+                ),
+            )
+                .into_response();
+        }
+        return error(StatusCode::CONFLICT, "conflict");
+    }
+    let size = body.len();
+    blobs.insert(
+        blob_id,
+        StoredBlob {
+            ciphertext: body.to_vec(),
+            uploader: auth.pubkey,
+            alias_id: None,
+        },
+    );
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "blob_id": base32_encode(&blob_id),
+            "size": size,
+            "expires_at": auth::now_unix() + 86_400,
+        })),
+    )
+        .into_response()
+}
+
+async fn download_blob(
+    State(state): State<AppState>,
+    Path(blob_id_text): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    let Some(blob_id) = decode::<32>(&blob_id_text).ok() else {
+        return error(StatusCode::NOT_FOUND, "blob_not_found");
+    };
+    let auth = match auth::verify_request(&state, &headers, method.as_str(), &uri, &body) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    let (ciphertext, uploader, alias_id) = {
+        let blobs = state.blobs.read().await;
+        match blobs.get(&blob_id) {
+            Some(blob) => (blob.ciphertext.clone(), blob.uploader, blob.alias_id),
+            None => return error(StatusCode::NOT_FOUND, "blob_not_found"),
+        }
+    };
+    let authorized = auth.pubkey == uploader
+        || match alias_id {
+            Some(alias_id) => {
+                let aliases = state.aliases.read().await;
+                match aliases.get(&alias_id) {
+                    Some(stored) => {
+                        auth.pubkey == stored.policy.sign_pub
+                            || stored
+                                .policy
+                                .devices
+                                .iter()
+                                .any(|d| d.sign_pub == auth.pubkey)
+                    }
+                    None => false,
+                }
+            }
+            None => false,
+        };
+    if !authorized {
+        return error(StatusCode::UNAUTHORIZED, "authentication_failed");
+    }
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        ciphertext,
+    )
+        .into_response()
 }

@@ -265,6 +265,27 @@ El núcleo criptográfico no se toca durante el spike.
     `curl` contra el servidor en `127.0.0.1:18099`.
   - *Hecho cuando:* `selod` compila, pasa tests de API y responde en local. ✅
 
+- [x] **S20 — Fase 3 (rodaja 2): auth RFC 9421 + mensajes.** (2026-12-29)
+  - [x] Autenticación RFC 9421 en `selo-relay` (`auth`): componentes cubiertos exactos del
+    perfil, frescura ±300 s, nonces de un solo uso, `Content-Digest` SHA-256 y roles
+    OwnerAlias/OwnerDevice/Grantee aplicados en cada endpoint.
+  - [x] `POST /v1/messages` con el pipeline de RFC-0004: parseo estricto, alias activa,
+    tamaños, idempotencia antes de gastar cupo/prueba, validación de grant (firma,
+    vigencia con skew, categoría, revocación), firma del remitente, cuota atómica por
+    periodo + rate móvil, clasificación (categoría, delegación legacy con firma de
+    procedencia y umbral SPF/DKIM/DMARC, o Cuarentena) y errores tipados.
+  - [x] Admisión: `POST /admission/challenge` (PoW de un solo uso), `grants_only` y
+    `extension` → `extension_required` (sin proveedores instalados en el esqueleto).
+  - [x] `GET /inbox` paginado (dCBOR, `since`/`limit`), `GET /events` long-poll básico,
+    `POST/GET /v1/blobs/{id}` con autorización por uploader/dueño. Todo en memoria:
+    la persistencia Postgres/S3 y la atestación DNS de grantees `domain`/`bridge`
+    quedan para la siguiente rodaja (requiere Docker, no instalado aún).
+  - [x] Tests de integración: flujo grant→mensaje con reintento idempotente y cuota
+    agotada (429), request sin firmar (401), PoW válido/reutilizado, blobs con/sin auth.
+    Puertas en verde (33 tests en total, deny/audit sobre 173 dependencias).
+  - *Hecho cuando:* un sobre con permiso entra por HTTP firmado y otro sin firma/PoW
+    se rechaza, con tests. ✅
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -305,4 +326,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S16 | Fase 2 rodaja 2: `DeviceCert`/`AliasPolicy`/`Revocation` y Envelope HPKE con vectores RFC-0003 (Python↔Rust); 14 tests y deny/audit en verde; siguiente: BIP39, DNS `_selo`, respaldo Argon2id | `c5f00cb` |
 | 2026-12-29 | S17 | Fase 2 rodaja 3: BIP39, atestación `_selo`, respaldo Argon2id `SELOBAK1` y vectores RFC-0004 (RFC 9421 + PoW); 23 tests y deny/audit en verde; siguiente: property/fuzz + CLI `selo-dev` | `7288f3e` |
 | 2026-12-29 | S18 | Fase 2 cierre: proptest + 4 fuzz targets (1.000 runs c/u sin crashes) + CLI `selo-dev` con demo A→B completa; siguiente: Fase 3 (relay MVP `selod`) | `06ccdf8` |
-| 2026-12-29 | S19 | Fase 3 rodaja 1: `selod` (axum) con descubrimiento/política/grants/revocaciones/usage en memoria + `docker-compose.yml` (Postgres/MinIO, sin validar con Docker: no instalado); siguiente: persistencia Postgres + auth RFC 9421 | — |
+| 2026-12-29 | S19 | Fase 3 rodaja 1: `selod` (axum) con descubrimiento/política/grants/revocaciones/usage en memoria + `docker-compose.yml` (Postgres/MinIO, sin validar con Docker: no instalado); siguiente: persistencia Postgres + auth RFC 9421 | `ca76898` |
+| 2026-12-29 | S20 | Fase 3 rodaja 2: auth RFC 9421 con roles + `POST /v1/messages` (admisión PoW/grants, cuota atómica, idempotencia, clasificación legacy), inbox/events y blobs en memoria; siguiente: persistencia Postgres/S3 (requiere instalar Docker) | — |
