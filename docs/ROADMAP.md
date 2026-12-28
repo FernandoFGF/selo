@@ -52,16 +52,16 @@ tocar** el producto con datos simulados (sin cripto ni red todavía).
 - [x] Scaffold Tauri 2 + React + Vite + TypeScript en `apps/desktop`; Vitest (S13).
 - [ ] IPC tipado (`tauri-specta`); lint/format de UI.
 - [ ] Diseño visual base: layout, tipografía, modo claro/oscuro, iconografía, ES/EN.
-- [ ] Pantallas con datos simulados:
-  - Onboarding (crear identidad → proteger → kit de recuperación → primer alias).
-  - Bandeja con 4 espacios (Personal, Documentos, Comercial, Cuarentena) y contadores.
-  - Lector de mensaje con insignias de remitente.
-  - Redacción (con permiso / solicitud de contacto).
-  - Alias (lista, crear, etiquetar, copiar, desactivar).
-  - Permisos (lista, uso/cuota, caducidad, revocar, crear por propósito; ejemplo RS
+- [x] Pantallas con datos simulados (prototipo S14, sin red ni cripto):
+  - [x] Onboarding (crear identidad → proteger → kit de recuperación → primer alias).
+  - [x] Bandeja con 4 espacios (Personal, Documentos, Comercial, Cuarentena) y contadores.
+  - [x] Lector de mensaje con insignias de remitente.
+  - [x] Redacción (con permiso / solicitud de contacto).
+  - [x] Alias (lista, crear, etiquetar, copiar, desactivar).
+  - [x] Permisos (lista, uso/cuota, caducidad, revocar, crear por propósito; ejemplo RS
     compras / ofertas).
-  - Cuarentena (aceptar, bloquear, reportar, eliminar).
-  - Ajustes y Migración (maqueta).
+  - [x] Cuarentena (aceptar, bloquear, reportar, eliminar).
+  - [x] Ajustes y Migración (maqueta).
 - [ ] Builds de prueba para macOS, Linux y Windows (aunque no estén firmados todavía).
 - [ ] Sesión de validación de UX con 3–5 personas; lista de fricciones priorizada.
 

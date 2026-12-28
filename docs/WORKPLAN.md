@@ -185,8 +185,14 @@ El núcleo criptográfico no se toca durante el spike.
     no disponibles); la verificación visual/`pnpm tauri build` queda para tu terminal.
   - *Hecho cuando:* scaffold compila, pasa tests y hay build de prueba. ✅ (con la
     limitación de sandbox anotada arriba)
-- [ ] **S14+ — Prototipo visual:** pantallas con datos simulados (onboarding, bandeja de
-      4 espacios, lector, redacción, alias, permisos, cuarentena, ajustes).
+- [x] **S14 — Prototipo visual navegable (datos simulados).** (2026-12-29)
+  - [x] Pantallas en `apps/desktop/src/` (sin red ni cripto): onboarding con kit de
+    recuperación simulado, bandeja de 4 espacios (Personal/Documentos/Comercial/Cuarentena),
+    lector con insignias y adjunto, redacción bajo permiso, alias (crear/deshabilitar),
+    permisos (sellar/revocar simulado), cuarentena (aceptar a una categoría/bloquear/borrar)
+    y ajustes/migración (maqueta, idioma ES/EN, tema claro/oscuro).
+  - [x] Interacciones de estado locales verificadas por `pnpm test` + `pnpm build`.
+  - *Hecho cuando:* prototipo navegable con datos simulados compila y pasa tests. ✅
 
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
@@ -222,4 +228,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S10 | RFC-0002 (perfil dCBOR v1, `Grant`/`Revocation`, DNS `_selo`) redactado como borrador; siguiente: S11 (RFC-0003, sobre/HPKE) | `86c24f9` |
 | 2026-12-28 | S11 | RFC-0003 (sobre, HPKE por dispositivo, payload, blobs y procedencia legacy) redactado como borrador; siguiente: S12 (RFC-0004, API del relay) | `d319b2a` |
 | 2026-12-28 | S12 | RFC-0004 (API del relay, RFC 9421, PoW, extensión de admisión) redactado como borrador — **spec base completa (0001–0004)**; siguiente: S13 (scaffold Tauri, Fase 1) | `fd1692b` |
-| 2026-12-29 | S13 | Scaffold Tauri 2 + React en `apps/desktop` con Vitest, CI de UI y binario release macOS compilado (bundler/ventana no verificables en el sandbox del agente); siguiente: S14 (prototipo visual) | — |
+| 2026-12-29 | S13 | Scaffold Tauri 2 + React en `apps/desktop` con Vitest, CI de UI y binario release macOS compilado (bundler/ventana no verificables en el sandbox del agente); siguiente: S14 (prototipo visual) | `a753abb` |
+| 2026-12-29 | S14 | Prototipo visual navegable con datos simulados (onboarding, bandeja, lector, redacción, alias, permisos, cuarentena, ajustes); siguiente: Fase 2 (núcleo `selo-core` con vectores RFC-0001/0002) | — |

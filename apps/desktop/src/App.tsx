@@ -1,39 +1,529 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
+import {
+  initialAliases,
+  initialGrants,
+  initialMessages,
+  initialQuarantine,
+  recoveryWords,
+  type SimAlias,
+  type SimGrant,
+  type SimMessage,
+  type SimQuarantineItem,
+  type Space,
+} from "./data";
+
+type View =
+  | "inbox"
+  | "reader"
+  | "compose"
+  | "aliases"
+  | "grants"
+  | "quarantine"
+  | "onboarding"
+  | "settings";
+
+const NAV: { key: View; label: string }[] = [
+  { key: "inbox", label: "Inbox" },
+  { key: "compose", label: "Compose" },
+  { key: "aliases", label: "Aliases" },
+  { key: "grants", label: "Permissions" },
+  { key: "quarantine", label: "Quarantine" },
+  { key: "onboarding", label: "Onboarding" },
+  { key: "settings", label: "Settings" },
+];
+
+const SPACES: Exclude<Space, "Quarantine">[] = [
+  "Personal",
+  "Documents",
+  "Commercial",
+];
+
+function fakeAliasId(seed: string): string {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  let out = "";
+  for (let i = 0; i < 26; i += 1) {
+    const code = seed.charCodeAt(i % Math.max(seed.length, 1)) + i * 7;
+    out += alphabet[code % alphabet.length];
+  }
+  return out;
+}
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("SELO");
+  const [view, setView] = useState<View>("inbox");
+  const [space, setSpace] = useState<Exclude<Space, "Quarantine">>("Personal");
+  const [messages, setMessages] = useState<SimMessage[]>(initialMessages);
+  const [quarantine, setQuarantine] = useState<SimQuarantineItem[]>(
+    initialQuarantine,
+  );
+  const [aliases, setAliases] = useState<SimAlias[]>(initialAliases);
+  const [grants, setGrants] = useState<SimGrant[]>(initialGrants);
+  const [selected, setSelected] = useState<SimMessage>(initialMessages[0]);
+  const [notice, setNotice] = useState("");
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+  const [acceptCategory, setAcceptCategory] = useState<Record<string, string>>(
+    {},
+  );
+  const [newAliasLabel, setNewAliasLabel] = useState("");
+  const [composeTo, setComposeTo] = useState(initialGrants[0].id);
+  const [composeSubject, setComposeSubject] = useState("");
+  const [composeBody, setComposeBody] = useState("");
+  const [savedKit, setSavedKit] = useState(false);
+  const [relayUrl, setRelayUrl] = useState("https://relay.example");
+  const [language, setLanguage] = useState("en");
+  const [dark, setDark] = useState(false);
+
+  function openMessage(message: SimMessage) {
+    setSelected(message);
+    setView("reader");
   }
 
-  return (
-    <main className="container">
-      <h1>SELO</h1>
-      <p>Desktop app scaffold — Tauri 2 + React + TypeScript.</p>
-      <p>Personal · Documents · Commercial · Quarantine</p>
+  function acceptQuarantineItem(item: SimQuarantineItem) {
+    const category = (acceptCategory[item.id] ??
+      "Documents") as Exclude<Space, "Quarantine">;
+    setQuarantine((items) => items.filter((it) => it.id !== item.id));
+    setMessages((msgs) => [
+      {
+        id: `msg-${item.id}`,
+        space: category,
+        sender: item.sender,
+        badge: item.kind === "Classic email" ? "Via bridge" : "Unknown",
+        subject: item.subject,
+        preview: item.preview,
+        body: `${item.preview}\n\n(simulated message accepted from Quarantine)`,
+        date: "now",
+      },
+      ...msgs,
+    ]);
+    setSpace(category);
+    setNotice(`Accepted into ${category} (simulated).`);
+    setView("inbox");
+  }
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-          value={name}
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+  function dropQuarantineItem(item: SimQuarantineItem, verb: string) {
+    setQuarantine((items) => items.filter((it) => it.id !== item.id));
+    setNotice(`${verb}: ${item.subject} (simulated).`);
+  }
+
+  function toggleAliasState(alias: SimAlias) {
+    setAliases((items) =>
+      items.map((it) =>
+        it.id === alias.id
+          ? { ...it, state: it.state === "active" ? "disabled" : "active" }
+          : it,
+      ),
+    );
+  }
+
+  function createAlias() {
+    const label = newAliasLabel.trim() || "New alias";
+    setAliases((items) => [
+      {
+        id: `a-${Date.now()}`,
+        label,
+        address: `${fakeAliasId(label)}@relay.example`,
+        categories: "Personal",
+        admission: "contact_requests",
+        state: "active",
+      },
+      ...items,
+    ]);
+    setNewAliasLabel("");
+    setNotice(`Alias “${label}” created (simulated).`);
+  }
+
+  function revokeGrant(grant: SimGrant) {
+    setGrants((items) =>
+      items.map((it) =>
+        it.id === grant.id ? { ...it, status: "revoked" } : it,
+      ),
+    );
+    setNotice(`Permission for ${grant.grantee} revoked (simulated).`);
+  }
+
+  function sendCompose() {
+    const grant = grants.find((g) => g.id === composeTo);
+    const category = (grant?.category ?? "Personal") as Exclude<
+      Space,
+      "Quarantine"
+    >;
+    setMessages((msgs) => [
+      {
+        id: `msg-sent-${Date.now()}`,
+        space: category,
+        sender: "You",
+        badge: "Sent (simulated)",
+        subject: composeSubject || "(no subject)",
+        preview: composeBody.slice(0, 60),
+        body: composeBody,
+        date: "now",
+      },
+      ...msgs,
+    ]);
+    setComposeSubject("");
+    setComposeBody("");
+    setNotice("Message queued (simulated — prototype has no network or crypto).");
+    setSpace(category);
+    setView("inbox");
+  }
+
+  const visibleMessages = messages.filter((m) => m.space === space);
+
+  return (
+    <div className={dark ? "app dark" : "app"}>
+      <aside className="sidebar">
+        <h1>SELO</h1>
+        <p className="sidebar-sub">Prototype · simulated data</p>
+        <nav>
+          {NAV.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={view === item.key ? "nav active" : "nav"}
+              aria-current={view === item.key ? "page" : undefined}
+              onClick={() => setView(item.key)}
+            >
+              {item.label}
+              {item.key === "quarantine" && quarantine.length > 0
+                ? ` (${quarantine.length})`
+                : ""}
+            </button>
+          ))}
+        </nav>
+      </aside>
+
+      <main className="main">
+        {notice && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
+
+        {view === "inbox" && (
+          <section>
+            <h2>Inbox</h2>
+            <div className="tabs">
+              {SPACES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={space === s ? "tab active" : "tab"}
+                  onClick={() => setSpace(s)}
+                >
+                  {s} ({messages.filter((m) => m.space === s).length})
+                </button>
+              ))}
+            </div>
+            {visibleMessages.length === 0 && <p>No messages here (simulated).</p>}
+            <ul className="list">
+              {visibleMessages.map((m) => (
+                <li key={m.id}>
+                  <button type="button" className="row-card" onClick={() => openMessage(m)}>
+                    <span>
+                      <strong>{m.sender}</strong>{" "}
+                      <span className="badge">{m.badge}</span>
+                      <br />
+                      <span className="subject">{m.subject}</span>
+                      <br />
+                      <span className="preview">{m.preview}</span>
+                    </span>
+                    <span className="date">{m.date}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {view === "reader" && (
+          <section>
+            <button type="button" className="link" onClick={() => setView("inbox")}>
+              ← Back to inbox
+            </button>
+            <h2>{selected.subject}</h2>
+            <p>
+              <strong>{selected.sender}</strong>{" "}
+              <span className="badge">{selected.badge}</span> · {selected.date} ·{" "}
+              {selected.space}
+            </p>
+            <pre className="body">{selected.body}</pre>
+            {selected.attachment && (
+              <p className="attachment">📎 {selected.attachment} (simulated)</p>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setComposeSubject(`Re: ${selected.subject}`);
+                setView("compose");
+              }}
+            >
+              Reply
+            </button>
+          </section>
+        )}
+
+        {view === "compose" && (
+          <section>
+            <h2>Compose</h2>
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendCompose();
+              }}
+            >
+              <label>
+                Send under permission
+                <select
+                  value={composeTo}
+                  onChange={(e) => setComposeTo(e.currentTarget.value)}
+                >
+                  {grants
+                    .filter((g) => g.status === "active")
+                    .map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.grantee} → {g.category} ({g.aliasLabel})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Subject
+                <input
+                  value={composeSubject}
+                  onChange={(e) => setComposeSubject(e.currentTarget.value)}
+                  placeholder="Subject"
+                />
+              </label>
+              <label>
+                Message
+                <textarea
+                  rows={6}
+                  value={composeBody}
+                  onChange={(e) => setComposeBody(e.currentTarget.value)}
+                  placeholder="Write a message…"
+                />
+              </label>
+              <button type="submit">Send (simulated)</button>
+            </form>
+          </section>
+        )}
+
+        {view === "aliases" && (
+          <section>
+            <h2>Aliases</h2>
+            <form
+              className="form inline"
+              onSubmit={(e) => {
+                e.preventDefault();
+                createAlias();
+              }}
+            >
+              <input
+                value={newAliasLabel}
+                onChange={(e) => setNewAliasLabel(e.currentTarget.value)}
+                placeholder="Label, e.g. Shopping"
+              />
+              <button type="submit">Create alias</button>
+            </form>
+            <ul className="list">
+              {aliases.map((a) => (
+                <li key={a.id} className="card">
+                  <strong>{a.label}</strong> <span className="badge">{a.state}</span>
+                  <br />
+                  <code>{a.address}</code>
+                  <br />
+                  Categories: {a.categories} · Admission: {a.admission}
+                  <br />
+                  <button type="button" onClick={() => toggleAliasState(a)}>
+                    {a.state === "active" ? "Disable" : "Enable"}
+                  </button>{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard
+                        ?.writeText(a.address)
+                        .then(() => setNotice("Address copied (simulated)."))
+                        .catch(() => setNotice("Copy failed in this environment."));
+                    }}
+                  >
+                    Copy address
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {view === "grants" && (
+          <section>
+            <h2>Permissions</h2>
+            <ul className="list">
+              {grants.map((g) => (
+                <li key={g.id} className="card">
+                  <strong>{g.grantee}</strong>{" "}
+                  <span className="badge">{g.status}</span>
+                  <br />
+                  Alias: {g.aliasLabel} · Category: {g.category}
+                  <br />
+                  Quota: {g.quota} · Expires: {g.expires}
+                  <br />
+                  {g.status === "active" && (
+                    <button type="button" onClick={() => revokeGrant(g)}>
+                      Revoke
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {view === "quarantine" && (
+          <section>
+            <h2>Quarantine</h2>
+            <p>
+              Contact requests and classic email land here first. Nothing here
+              reaches a space until you accept it.
+            </p>
+            {quarantine.length === 0 && <p>Quarantine is empty. </p>}
+            <ul className="list">
+              {quarantine.map((item) => (
+                <li key={item.id} className="card">
+                  <strong>{item.sender}</strong>{" "}
+                  <span className="badge">{item.kind}</span>
+                  <br />
+                  <span className="subject">{item.subject}</span>
+                  <br />
+                  <span className="preview">{item.preview}</span>
+                  <div className="actions">
+                    <select
+                      aria-label="Accept into space"
+                      value={acceptCategory[item.id] ?? "Documents"}
+                      onChange={(e) =>
+                        setAcceptCategory((prev) => ({
+                          ...prev,
+                          [item.id]: e.currentTarget.value,
+                        }))
+                      }
+                    >
+                      {SPACES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" onClick={() => acceptQuarantineItem(item)}>
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dropQuarantineItem(item, "Blocked")}
+                    >
+                      Block
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dropQuarantineItem(item, "Reported")}
+                    >
+                      Report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dropQuarantineItem(item, "Deleted")}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {view === "onboarding" && (
+          <section>
+            <h2>Onboarding (mockup)</h2>
+            <p>
+              Create identity → protect it → save the recovery kit → first
+              alias. This prototype shows the flow with simulated data only.
+            </p>
+            <h3>Recovery kit (simulated words)</h3>
+            <ol className="words">
+              {recoveryWords.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ol>
+            <button type="button" onClick={() => setSavedKit(true)}>
+              I saved my recovery kit
+            </button>
+            {savedKit && (
+              <p className="notice">
+                First alias “Personal” created (simulated). You can now receive
+                mail in Quarantine.
+              </p>
+            )}
+          </section>
+        )}
+
+        {view === "settings" && (
+          <section>
+            <h2>Settings &amp; Migration</h2>
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setNotice("Settings saved (simulated).");
+              }}
+            >
+              <label>
+                Relay URL
+                <input
+                  value={relayUrl}
+                  onChange={(e) => setRelayUrl(e.currentTarget.value)}
+                />
+              </label>
+              <label>
+                Language
+                <select
+                  value={language}
+                  onChange={(e) => setLanguage(e.currentTarget.value)}
+                >
+                  <option value="es">Español (ES)</option>
+                  <option value="en">English (EN)</option>
+                </select>
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={dark}
+                  onChange={(e) => setDark(e.currentTarget.checked)}
+                />
+                Dark theme
+              </label>
+              <button type="submit">Save settings</button>
+            </form>
+
+            <div className="card">
+              <h3>Migration from classic email (mockup)</h3>
+              <p>
+                Local importer (IMAP/mbox) → invitations → listening bridge →
+                migration wizard. In this prototype the importer is a mockup:
+                no credentials, no network.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  setNotice("Importer is a mockup in S14 — arrives in Phase 6.")
+                }
+              >
+                Open migration wizard (mockup)
+              </button>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
 
