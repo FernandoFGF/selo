@@ -31,13 +31,16 @@
       `1065ae1`): README, PLAN, ARCHITECTURE, MIGRATION, ROADMAP, THREAT_MODEL, AGENTS,
       ADR-0001..0004, spec/rfcs índice.
 - [ ] **Fase 0 — Fundaciones** (en curso).
-- [ ] **Spike Blood** (en curso: S1–S3 hechas; siguiente S4; timebox de 5 sesiones).
+- [x] **Spike Blood** (cerrado 2026-12-28: S1–S3 hechas, S4 cancelada, decisión S5).
+      Resultado: **NO GO** para Blood en SELO v1; se sigue con Rust + Tauri 2
+      ([`docs/adr/0002-anexo-spike-blood.md`](./adr/0002-anexo-spike-blood.md)).
       Notas: [`spikes/blood/NOTAS.md`](../spikes/blood/NOTAS.md).
 
 **Entorno de tu Mac:**
 
 - Apple M4, macOS 26.5.1, Xcode Command Line Tools 21.0.0, Python 3.14.
-- **No instalados todavía:** Blood, Rust (`rustc`/`cargo`), Node/pnpm. `brew` sí está.
+- **Instalado:** Blood 0.0.25 en `~/.blood` (solo para el spike, ya cerrado).
+  **No instalados todavía:** Rust (`rustc`/`cargo`), Node/pnpm. `brew` sí está.
 - Red del agente: el DNS directo no funciona en mi shell; uso un proxy DoH local temporal
   (1.1.1.1) para `git`, descargas y API de GitHub. No cambia la configuración del sistema.
 
@@ -100,25 +103,23 @@ El núcleo criptográfico no se toca durante el spike.
     que falta (HPKE, XChaCha20-Poly1305, BIP39, dCBOR) y lo no auditado.
   - *Hecho cuando:* tabla de cobertura en `NOTAS.md` con fuentes y comandos usados. ✅
 
-- [ ] **S4 — UI nativa y WASM.** ← siguiente
-  - Intentar compilar/ejecutar un ejemplo mínimo de `pkg/ui` (macOS) y, si es viable,
-    compilar a WASM; medir requisitos y esfuerzo.
-  - Comparar con la propuesta Tauri 2 + React para la app de SELO.
-  - *Hecho cuando:* resultado (funciona / no funciona / coste) documentado con evidencia.
+- [x] **S4 — UI nativa y WASM.** (cancelada 2026-12-28 por decisión del responsable:
+  cerrar el spike tras S3 y pasar a Rust; no se probó `pkg/ui`).
 
-- [ ] **S5 — Evaluación y decisión.**
-  - Matriz contra los criterios del ADR-0002 (estabilidad, Windows, cripto/TLS,
-    ecosistema, herramientas, rendimiento, interoperabilidad con Rust).
-  - Redactar `docs/adr/0002-anexo-spike-blood.md`, actualizar ADR-0002, `ROADMAP.md` y
-    este plan; pedirte la decisión GO/NO GO.
-  - *Hecho cuando:* anexo publicado y decisión registrada.
+- [x] **S5 — Evaluación y decisión.** (2026-12-28)
+  - [x] Matriz contra los criterios del ADR-0002 en
+    [`docs/adr/0002-anexo-spike-blood.md`](./adr/0002-anexo-spike-blood.md): Blood es
+    pre-alpha, su cripto/TLS no está auditada y faltan HPKE, XChaCha20-Poly1305, BIP39
+    y dCBOR conforme.
+  - [x] Decisión registrada: **NO GO** para Blood en SELO v1; se sigue con Rust + Tauri 2.
+  - *Hecho cuando:* anexo publicado y decisión registrada. ✅
 
 ### Después del spike — cierre de Fase 0 (borrador)
 
 - [ ] **S6 — Documentos de comunidad:** `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
       `SECURITY.md`, `GOVERNANCE.md`.
-- [ ] **S7 — Entorno de desarrollo:** instalar Rust (`rustup`), Node LTS + `pnpm` y
-      prerequisites de Tauri; verificar versiones.
+- [ ] **S7 — Entorno de desarrollo (siguiente; se adelanta a S6 tras cerrar el spike):**
+      instalar Rust (`rustup`), Node LTS + `pnpm` y prerequisites de Tauri; verificar versiones.
 - [ ] **S8 — Workspace Rust + CI base:** crates vacíos (`selo-core`, `selo-proto`,
       `selo-relay`, `selo-client`, `selo-cli`), `rust-toolchain.toml`, `deny.toml` y
       GitHub Actions (`fmt`, `clippy -D warnings`, `test`, `deny`, `audit`).
@@ -155,4 +156,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-28 | S0 | Plan de trabajo creado y publicado; siguiente: S1 (instalar Blood) | `b7d0d89` |
 | 2026-12-28 | S1 | Blood 0.0.25 instalado en `~/.blood` y verificado; notas en `spikes/blood/NOTAS.md`; siguiente: S2 (primer proyecto) | `6584d1c` |
 | 2026-12-28 | S2 | Mini-CLI `selo-lab` creado en `spikes/blood/selo-lab/` (JSON, subcomandos, 9 tests, propiedad); siguiente: S3 (cobertura) | `01c8323` |
-| 2026-12-28 | S3 | Inventario de cobertura y `coverage-lab` (CBOR CDE + vectores cripto RFC; 11 tests); faltan HPKE/XChaCha20/BIP39/dCBOR; siguiente: S4 (UI/WASM) | — |
+| 2026-12-28 | S3 | Inventario de cobertura y `coverage-lab` (CBOR CDE + vectores cripto RFC; 11 tests); faltan HPKE/XChaCha20/BIP39/dCBOR; siguiente: S4 (UI/WASM) | `cfec8da` |
+| 2026-12-28 | S5 | Spike cerrado: S4 cancelada y decisión **NO GO** para Blood (anexo ADR-0002); se pasa a Rust; siguiente: S7 (entorno Rust) | — |

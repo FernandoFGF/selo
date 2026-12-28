@@ -30,12 +30,12 @@ Blood.
       - RFC-0002 Permisos, revocaciones y canonicalización (dCBOR, contextos de firma).
       - RFC-0003 Sobre, HPKE y adjuntos.
       - RFC-0004 API del relay y admisión (`grants_only`, `contact_requests`, extensión).
-- [ ] **Spike Blood (timebox 1 semana, en curso):** toolchain instalada (✅ S1), mini-CLI
-      `selo-lab` con modelo de alias/permisos (✅ S2), inventario de cobertura con
-      `coverage-lab` —CBOR CDE y vectores cripto; faltan HPKE, XChaCha20-Poly1305, BIP39 y
-      dCBOR, y la cripto/TLS no está auditada— (✅ S3); falta UI/WASM (S4) y el anexo con
-      resultados al ADR-0002 (S5). Seguimiento por sesiones en
-      [`WORKPLAN.md`](./WORKPLAN.md) y notas en `spikes/blood/NOTAS.md`.
+- [x] **Spike Blood (cerrado 2026-12-28):** toolchain (✅ S1), mini-CLI `selo-lab` (✅ S2) e
+      inventario `coverage-lab` —CBOR CDE (no dCBOR) y vectores cripto; faltan HPKE,
+      XChaCha20-Poly1305, BIP39 y dCBOR, y la cripto/TLS no está auditada— (✅ S3); UI/WASM
+      cancelada (S4) y decisión **NO GO** en el anexo del ADR-0002 (✅ S5). Se continúa con
+      **Rust + Tauri 2**. Notas en `spikes/blood/NOTAS.md`, seguimiento en
+      [`WORKPLAN.md`](./WORKPLAN.md).
 - [ ] `infra/docker-compose.yml` (Postgres + MinIO) y `rust-toolchain.toml`.
 
 **Criterio de salida:** CI verde con workspace vacío; spec v0.1 revisable; anexo del spike

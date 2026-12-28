@@ -67,9 +67,10 @@ revocar.
 - **Núcleo, relay y cliente:** Rust (criptografía estándar con crates auditadas, sin
   criptografía propia).
 - **App de escritorio:** Tauri 2 + React + TypeScript para **macOS, Linux y Windows**.
-- **Lenguaje Blood:** se evaluará en un *spike* acotado; hoy está en pre-alpha, sin UI
-  nativa en Windows y con criptografía/TLS sin auditar, así que no se usa para el núcleo.
-  Ver [`docs/adr/0002-lenguaje-rust-tauri-con-evaluacion-blood.md`](./docs/adr/0002-lenguaje-rust-tauri-con-evaluacion-blood.md).
+- **Lenguaje Blood:** evaluado en un *spike* acotado (S1–S3, 2026-12-28) y descartado
+  para v1: pre-alpha, cripto/TLS sin auditar y sin HPKE, XChaCha20-Poly1305, BIP39 ni
+  dCBOR conforme. Ver el anexo del ADR-0002
+  ([`docs/adr/0002-anexo-spike-blood.md`](./docs/adr/0002-anexo-spike-blood.md)).
 - **Servidor:** `selod` (Rust, axum, PostgreSQL, S3/MinIO), auto-hospedable.
 
 ## Roadmap en una línea

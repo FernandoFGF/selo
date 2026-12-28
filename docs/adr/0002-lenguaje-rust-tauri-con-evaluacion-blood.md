@@ -1,6 +1,7 @@
 # ADR-0002 — Rust + Tauri 2 para el núcleo y la app, con evaluación acotada de Blood
 
-- Estado: aceptado (revisable)
+- Estado: aceptado (revisable) — spike cerrado el 2026-12-28: ver
+  [`0002-anexo-spike-blood.md`](./0002-anexo-spike-blood.md) (decisión: NO GO para Blood en SELO v1)
 - Fecha: 2026-12-28
 
 ## Contexto

@@ -192,11 +192,15 @@ blood lint                 # 0 hallazgos
 blood build -o /tmp/coverage-lab
 ```
 
-## S4 — UI nativa y WASM (pendiente)
+## S4 — UI nativa y WASM (cancelada)
 
-- [ ] Probar ejemplo mínimo de `pkg/ui` en macOS y, si se puede, WASM.
-- [ ] Comparar con Tauri 2 + React.
+Decisión del responsable (2026-12-28): cerrar el spike tras S3 y pasar a Rust. No se
+probó `pkg/ui` ni WASM; el inventario de S3 ya dejó constancia de que el paquete `ui`
+existe pero sin instalador/firma integrados.
 
-## S5 — Evaluación y decisión (pendiente)
+## S5 — Evaluación y decisión (hecho)
 
-- [ ] Matriz contra criterios del ADR-0002 y anexo con la decisión.
+- Matriz contra los criterios del ADR-0002 y decisión **NO GO** para Blood en SELO v1:
+  [`docs/adr/0002-anexo-spike-blood.md`](../../docs/adr/0002-anexo-spike-blood.md).
+- Se sigue con el stack Rust + Tauri 2. Los labs quedan como evidencia histórica fijada
+  a `v0.0.25`; no son dependencia del producto.
