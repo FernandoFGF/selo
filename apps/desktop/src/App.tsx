@@ -11,6 +11,7 @@ import {
   identityUnlockKeystore,
   relayFetchInbox,
   relayRegisterAlias,
+  relayRevokeGrant,
   relaySend,
   sessionSnapshot,
   type AliasInfo,
@@ -19,17 +20,6 @@ import {
   type OpenedMessageInfo,
 } from "./api";
 import "./App.css";
-import {
-  initialAliases,
-  initialGrants,
-  initialMessages,
-  initialQuarantine,
-  type SimAlias,
-  type SimGrant,
-  type SimMessage,
-  type SimQuarantineItem,
-  type Space,
-} from "./data";
 
 type View =
   | "inbox"
@@ -59,50 +49,24 @@ function storedValue(key: string, fallback: string): string {
   }
 }
 
-const SPACES: Exclude<Space, "Quarantine">[] = [
-  "Personal",
-  "Documents",
-  "Commercial",
-];
-
-function fakeAliasId(seed: string): string {
-  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
-  let out = "";
-  for (let i = 0; i < 26; i += 1) {
-    const code = seed.charCodeAt(i % Math.max(seed.length, 1)) + i * 7;
-    out += alphabet[code % alphabet.length];
-  }
-  return out;
-}
-
 function App() {
   const [view, setView] = useState<View>("inbox");
-  const [space, setSpace] = useState<Exclude<Space, "Quarantine">>("Personal");
-  const [messages, setMessages] = useState<SimMessage[]>(initialMessages);
-  const [quarantine, setQuarantine] = useState<SimQuarantineItem[]>(
-    initialQuarantine,
-  );
-  const [aliases, setAliases] = useState<SimAlias[]>(initialAliases);
-  const [grants, setGrants] = useState<SimGrant[]>(initialGrants);
-  const [selected, setSelected] = useState<SimMessage>(initialMessages[0]);
   const [notice, setNotice] = useState("");
+  const [backendError, setBackendError] = useState("");
 
-  const [acceptCategory, setAcceptCategory] = useState<Record<string, string>>(
-    {},
-  );
-  const [newAliasLabel, setNewAliasLabel] = useState("");
-  const [composeTo, setComposeTo] = useState(initialGrants[0].id);
-  const [composeSubject, setComposeSubject] = useState("");
-  const [composeBody, setComposeBody] = useState("");
   const [relayUrl, setRelayUrl] = useState(() =>
-    storedValue("selo.relayUrl", "https://relay.example"),
+    storedValue("selo.relayUrl", "http://127.0.0.1:8080"),
   );
   const [language, setLanguage] = useState(() => storedValue("selo.language", "en"));
   const [dark, setDark] = useState(() => storedValue("selo.dark", "false") === "true");
+  const [relayAliasId, setRelayAliasId] = useState(() =>
+    storedValue("selo.relayAliasId", ""),
+  );
+
   const [passphrase, setPassphrase] = useState("");
   const [identityInfo, setIdentityInfo] = useState<IdentityInfo | null>(null);
   const [backupText, setBackupText] = useState("");
-  const [backendError, setBackendError] = useState("");
+  const [recoveryText, setRecoveryText] = useState("");
   const [realAliases, setRealAliases] = useState<AliasInfo[]>([]);
   const [realGrants, setRealGrants] = useState<GrantInfo[]>([]);
   const [realAliasLabel, setRealAliasLabel] = useState("");
@@ -111,16 +75,13 @@ function App() {
   const [grantDomain, setGrantDomain] = useState("shop.example");
   const [grantPub, setGrantPub] = useState("");
   const [grantCategory, setGrantCategory] = useState("documents");
-  const [relayAliasId, setRelayAliasId] = useState(() =>
-    storedValue("selo.relayAliasId", ""),
-  );
-  const [recoveryText, setRecoveryText] = useState("");
   const [relayGrantId, setRelayGrantId] = useState("");
   const [relayToDeviceId, setRelayToDeviceId] = useState("");
   const [relayToEncPub, setRelayToEncPub] = useState("");
   const [relaySubject, setRelaySubject] = useState("");
   const [relayText, setRelayText] = useState("");
   const [realInbox, setRealInbox] = useState<OpenedMessageInfo[]>([]);
+  const [selected, setSelected] = useState<OpenedMessageInfo | null>(null);
 
   useEffect(() => {
     try {
@@ -129,7 +90,7 @@ function App() {
       localStorage.setItem("selo.dark", String(dark));
       localStorage.setItem("selo.relayAliasId", relayAliasId);
     } catch {
-      /* storage unavailable (tests/SSR): settings stay in-memory */
+      /* storage unavailable: settings stay in-memory */
     }
   }, [relayUrl, language, dark, relayAliasId]);
 
@@ -150,7 +111,7 @@ function App() {
         }
       })
       .catch(() => {
-        /* browser-only dev: backend unavailable, simulated data remains */
+        /* browser-only dev: backend unavailable */
       });
   }, []);
 
@@ -176,6 +137,17 @@ function App() {
     }
   }
 
+  async function handleRestoreMnemonic() {
+    try {
+      const info = await identityRestoreMnemonic(recoveryText);
+      setIdentityInfo(info);
+      setBackendError("");
+      setNotice("Identity restored from recovery words (real, local).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
   async function handleIdentityCreate() {
     try {
       const info = await identityCreate(passphrase);
@@ -183,17 +155,6 @@ function App() {
       setBackupText(bytesToBase64(info.backup));
       setBackendError("");
       setNotice("Identity created (real, local). Save the recovery kit and backup.");
-    } catch (e) {
-      setBackendError(String(e));
-    }
-  }
-
-  async function handleRestoreMnemonic() {
-    try {
-      const info = await identityRestoreMnemonic(recoveryText);
-      setIdentityInfo(info);
-      setBackendError("");
-      setNotice("Identity restored from recovery words (real, local).");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -282,107 +243,31 @@ function App() {
     }
   }
 
-  function openMessage(message: SimMessage) {
+  async function handleRevokeGrant(grant: GrantInfo) {
+    try {
+      await relayRevokeGrant(grant.alias_id || relayAliasId, grant.grant_id, relayUrl);
+      setRealGrants((prev) =>
+        prev.map((g) => (g.grant_id === grant.grant_id ? { ...g, revoked: true } : g)),
+      );
+      setBackendError("");
+      setNotice("Permission revoked on relay (real).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  function openMessage(message: OpenedMessageInfo) {
     setSelected(message);
     setView("reader");
   }
 
-  function acceptQuarantineItem(item: SimQuarantineItem) {
-    const category = (acceptCategory[item.id] ??
-      "Documents") as Exclude<Space, "Quarantine">;
-    setQuarantine((items) => items.filter((it) => it.id !== item.id));
-    setMessages((msgs) => [
-      {
-        id: `msg-${item.id}`,
-        space: category,
-        sender: item.sender,
-        badge: item.kind === "Classic email" ? "Via bridge" : "Unknown",
-        subject: item.subject,
-        preview: item.preview,
-        body: `${item.preview}\n\n(simulated message accepted from Quarantine)`,
-        date: "now",
-      },
-      ...msgs,
-    ]);
-    setSpace(category);
-    setNotice(`Accepted into ${category} (simulated).`);
-    setView("inbox");
-  }
-
-  function dropQuarantineItem(item: SimQuarantineItem, verb: string) {
-    setQuarantine((items) => items.filter((it) => it.id !== item.id));
-    setNotice(`${verb}: ${item.subject} (simulated).`);
-  }
-
-  function toggleAliasState(alias: SimAlias) {
-    setAliases((items) =>
-      items.map((it) =>
-        it.id === alias.id
-          ? { ...it, state: it.state === "active" ? "disabled" : "active" }
-          : it,
-      ),
-    );
-  }
-
-  function createAlias() {
-    const label = newAliasLabel.trim() || "New alias";
-    setAliases((items) => [
-      {
-        id: `a-${Date.now()}`,
-        label,
-        address: `${fakeAliasId(label)}@relay.example`,
-        categories: "Personal",
-        admission: "contact_requests",
-        state: "active",
-      },
-      ...items,
-    ]);
-    setNewAliasLabel("");
-    setNotice(`Alias “${label}” created (simulated).`);
-  }
-
-  function revokeGrant(grant: SimGrant) {
-    setGrants((items) =>
-      items.map((it) =>
-        it.id === grant.id ? { ...it, status: "revoked" } : it,
-      ),
-    );
-    setNotice(`Permission for ${grant.grantee} revoked (simulated).`);
-  }
-
-  function sendCompose() {
-    const grant = grants.find((g) => g.id === composeTo);
-    const category = (grant?.category ?? "Personal") as Exclude<
-      Space,
-      "Quarantine"
-    >;
-    setMessages((msgs) => [
-      {
-        id: `msg-sent-${Date.now()}`,
-        space: category,
-        sender: "You",
-        badge: "Sent (simulated)",
-        subject: composeSubject || "(no subject)",
-        preview: composeBody.slice(0, 60),
-        body: composeBody,
-        date: "now",
-      },
-      ...msgs,
-    ]);
-    setComposeSubject("");
-    setComposeBody("");
-    setNotice("Message queued (simulated — prototype has no network or crypto).");
-    setSpace(category);
-    setView("inbox");
-  }
-
-  const visibleMessages = messages.filter((m) => m.space === space);
+  const quarantineMessages = realInbox.filter((m) => m.space === "Quarantine");
 
   return (
     <div className={dark ? "app dark" : "app"}>
       <aside className="sidebar">
         <h1>SELO</h1>
-        <p className="sidebar-sub">Prototype · simulated data</p>
+        <p className="sidebar-sub">Real local identity &amp; relay sync</p>
         <nav>
           {NAV.map((item) => (
             <button
@@ -393,8 +278,8 @@ function App() {
               onClick={() => setView(item.key)}
             >
               {item.label}
-              {item.key === "quarantine" && quarantine.length > 0
-                ? ` (${quarantine.length})`
+              {item.key === "quarantine" && quarantineMessages.length > 0
+                ? ` (${quarantineMessages.length})`
                 : ""}
             </button>
           ))}
@@ -407,6 +292,7 @@ function App() {
             {notice}
           </p>
         )}
+        {backendError && <p className="notice">{backendError}</p>}
 
         {view === "inbox" && (
           <section>
@@ -420,63 +306,43 @@ function App() {
                 <input
                   value={relayAliasId}
                   onChange={(e) => setRelayAliasId(e.currentTarget.value)}
-                  placeholder="Alias id (base32)"
+                  placeholder="Alias id (base32, before the @)"
                 />
                 <button type="button" onClick={() => void handleRelayFetchInbox()}>
                   Fetch &amp; open
                 </button>
               </div>
-              {backendError && <p className="notice">{backendError}</p>}
-              {realInbox.length > 0 ? (
+              {realInbox.length === 0 ? (
+                <p>
+                  No real messages fetched yet. Order: create identity
+                  (Onboarding) → create alias (Aliases) → register it on the
+                  relay → issue a permission to the sender → Compose (send) →
+                  Fetch &amp; open here.
+                </p>
+              ) : (
                 <ul className="list">
                   {realInbox.map((m, i) => (
                     <li key={i}>
-                      <strong>{m.subject}</strong> — {m.sender}{" "}
-                      {m.signature_verified ? "✓ verified" : "(unverified)"}
-                      <br />
-                      {m.text}
+                      <button type="button" className="row-card" onClick={() => openMessage(m)}>
+                        <span>
+                          <strong>{m.sender}</strong>{" "}
+                          <span className="badge">{m.space}</span>{" "}
+                          {m.signature_verified ? "✓ verified" : "(unverified)"}
+                          <br />
+                          <span className="subject">{m.subject}</span>
+                          <br />
+                          <span className="preview">{m.text.slice(0, 70)}</span>
+                        </span>
+                      </button>
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p>No real messages fetched yet (examples below are simulated).</p>
               )}
             </div>
-            <h3>Examples (simulated)</h3>
-            <div className="tabs">
-              {SPACES.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className={space === s ? "tab active" : "tab"}
-                  onClick={() => setSpace(s)}
-                >
-                  {s} ({messages.filter((m) => m.space === s).length})
-                </button>
-              ))}
-            </div>
-            {visibleMessages.length === 0 && <p>No messages here (simulated).</p>}
-            <ul className="list">
-              {visibleMessages.map((m) => (
-                <li key={m.id}>
-                  <button type="button" className="row-card" onClick={() => openMessage(m)}>
-                    <span>
-                      <strong>{m.sender}</strong>{" "}
-                      <span className="badge">{m.badge}</span>
-                      <br />
-                      <span className="subject">{m.subject}</span>
-                      <br />
-                      <span className="preview">{m.preview}</span>
-                    </span>
-                    <span className="date">{m.date}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
           </section>
         )}
 
-        {view === "reader" && (
+        {view === "reader" && selected && (
           <section>
             <button type="button" className="link" onClick={() => setView("inbox")}>
               ← Back to inbox
@@ -484,22 +350,10 @@ function App() {
             <h2>{selected.subject}</h2>
             <p>
               <strong>{selected.sender}</strong>{" "}
-              <span className="badge">{selected.badge}</span> · {selected.date} ·{" "}
-              {selected.space}
+              <span className="badge">{selected.space}</span>{" "}
+              {selected.signature_verified ? "✓ signature verified" : "(unverified)"}
             </p>
-            <pre className="body">{selected.body}</pre>
-            {selected.attachment && (
-              <p className="attachment">📎 {selected.attachment} (simulated)</p>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setComposeSubject(`Re: ${selected.subject}`);
-                setView("compose");
-              }}
-            >
-              Reply
-            </button>
+            <pre className="body">{selected.text}</pre>
           </section>
         )}
 
@@ -510,10 +364,10 @@ function App() {
               <h3>Send via relay (real)</h3>
               <p>
                 Relay: <code>{relayUrl}</code>. Seal + submit runs in Rust
-                (`selo-client` sync); for a self-test use your own device id /
-                enc pub from Onboarding as the recipient.
+                (`selo-client` sync). For a self-test use your own device id /
+                enc pub from Onboarding as the recipient, and a grant you
+                issued to your own sign pub.
               </p>
-              {backendError && <p className="notice">{backendError}</p>}
               <div className="form">
                 <label>
                   Recipient alias id
@@ -563,48 +417,6 @@ function App() {
                 </button>
               </div>
             </div>
-            <h3>Examples (simulated)</h3>
-            <form
-              className="form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendCompose();
-              }}
-            >
-              <label>
-                Send under permission
-                <select
-                  value={composeTo}
-                  onChange={(e) => setComposeTo(e.currentTarget.value)}
-                >
-                  {grants
-                    .filter((g) => g.status === "active")
-                    .map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.grantee} → {g.category} ({g.aliasLabel})
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                Subject
-                <input
-                  value={composeSubject}
-                  onChange={(e) => setComposeSubject(e.currentTarget.value)}
-                  placeholder="Subject"
-                />
-              </label>
-              <label>
-                Message
-                <textarea
-                  rows={6}
-                  value={composeBody}
-                  onChange={(e) => setComposeBody(e.currentTarget.value)}
-                  placeholder="Write a message…"
-                />
-              </label>
-              <button type="submit">Send (simulated)</button>
-            </form>
           </section>
         )}
 
@@ -612,8 +424,7 @@ function App() {
           <section>
             <h2>Aliases</h2>
             <div className="card">
-              <h3>Your aliases (real, this session)</h3>
-              {backendError && <p className="notice">{backendError}</p>}
+              <h3>Your aliases</h3>
               {identityInfo ? (
                 <div className="form inline">
                   <input
@@ -628,7 +439,9 @@ function App() {
               ) : (
                 <p>Create or unlock an identity in Onboarding first.</p>
               )}
-              {realAliases.length > 0 && (
+              {realAliases.length === 0 ? (
+                <p>No aliases yet in this session.</p>
+              ) : (
                 <ul className="list">
                   {realAliases.map((a) => (
                     <li key={a.alias_id}>
@@ -641,53 +454,23 @@ function App() {
                         }}
                       >
                         Register on relay
+                      </button>{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(a.address)
+                            .then(() => setNotice("Address copied."))
+                            .catch(() => setBackendError("Copy failed in this environment."));
+                        }}
+                      >
+                        Copy address
                       </button>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
-            <h3>Examples (simulated)</h3>
-            <form
-              className="form inline"
-              onSubmit={(e) => {
-                e.preventDefault();
-                createAlias();
-              }}
-            >
-              <input
-                value={newAliasLabel}
-                onChange={(e) => setNewAliasLabel(e.currentTarget.value)}
-                placeholder="Label, e.g. Shopping"
-              />
-              <button type="submit">Create alias</button>
-            </form>
-            <ul className="list">
-              {aliases.map((a) => (
-                <li key={a.id} className="card">
-                  <strong>{a.label}</strong> <span className="badge">{a.state}</span>
-                  <br />
-                  <code>{a.address}</code>
-                  <br />
-                  Categories: {a.categories} · Admission: {a.admission}
-                  <br />
-                  <button type="button" onClick={() => toggleAliasState(a)}>
-                    {a.state === "active" ? "Disable" : "Enable"}
-                  </button>{" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard
-                        ?.writeText(a.address)
-                        .then(() => setNotice("Address copied (simulated)."))
-                        .catch(() => setNotice("Copy failed in this environment."));
-                    }}
-                  >
-                    Copy address
-                  </button>
-                </li>
-              ))}
-            </ul>
           </section>
         )}
 
@@ -695,8 +478,7 @@ function App() {
           <section>
             <h2>Permissions</h2>
             <div className="card">
-              <h3>Issue a permission (real, signed by your alias key)</h3>
-              {backendError && <p className="notice">{backendError}</p>}
+              <h3>Issue a permission (signed by your alias key)</h3>
               <div className="form">
                 <label>
                   Alias id (base32)
@@ -747,36 +529,28 @@ function App() {
                   Issue permission
                 </button>
               </div>
-              {realGrants.length > 0 && (
-                <ul className="list">
-                  {realGrants.map((g) => (
-                    <li key={g.grant_id}>
-                      <code>{g.grant_id.slice(0, 16)}…</code> → {g.grantee} (
-                      {g.category})
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
-            <h3>Examples (simulated)</h3>
-            <ul className="list">
-              {grants.map((g) => (
-                <li key={g.id} className="card">
-                  <strong>{g.grantee}</strong>{" "}
-                  <span className="badge">{g.status}</span>
-                  <br />
-                  Alias: {g.aliasLabel} · Category: {g.category}
-                  <br />
-                  Quota: {g.quota} · Expires: {g.expires}
-                  <br />
-                  {g.status === "active" && (
-                    <button type="button" onClick={() => revokeGrant(g)}>
-                      Revoke
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <h3>Issued in this session / store</h3>
+            {realGrants.length === 0 ? (
+              <p>No permissions issued yet.</p>
+            ) : (
+              <ul className="list">
+                {realGrants.map((g) => (
+                  <li key={g.grant_id} className="card">
+                    <code>{g.grant_id.slice(0, 16)}…</code> → {g.grantee} ({g.category}){" "}
+                    <span className="badge">{g.revoked ? "revoked" : "active"}</span>
+                    {!g.revoked && (
+                      <>
+                        {" "}
+                        <button type="button" onClick={() => void handleRevokeGrant(g)}>
+                          Revoke
+                        </button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
 
@@ -784,61 +558,33 @@ function App() {
           <section>
             <h2>Quarantine</h2>
             <p>
-              Contact requests and classic email land here first. Nothing here
-              reaches a space until you accept it.
+              Contact requests and unprivileged mail land here first. Fetch
+              the relay inbox to see what arrived (classified locally).
             </p>
-            {quarantine.length === 0 && <p>Quarantine is empty. </p>}
-            <ul className="list">
-              {quarantine.map((item) => (
-                <li key={item.id} className="card">
-                  <strong>{item.sender}</strong>{" "}
-                  <span className="badge">{item.kind}</span>
-                  <br />
-                  <span className="subject">{item.subject}</span>
-                  <br />
-                  <span className="preview">{item.preview}</span>
-                  <div className="actions">
-                    <select
-                      aria-label="Accept into space"
-                      value={acceptCategory[item.id] ?? "Documents"}
-                      onChange={(e) =>
-                        setAcceptCategory((prev) => ({
-                          ...prev,
-                          [item.id]: e.currentTarget.value,
-                        }))
-                      }
-                    >
-                      {SPACES.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" onClick={() => acceptQuarantineItem(item)}>
-                      Accept
+            <button type="button" onClick={() => void handleRelayFetchInbox()}>
+              Fetch from relay
+            </button>
+            {quarantineMessages.length === 0 ? (
+              <p>Nothing quarantined in the fetched inbox.</p>
+            ) : (
+              <ul className="list">
+                {quarantineMessages.map((m, i) => (
+                  <li key={i}>
+                    <button type="button" className="row-card" onClick={() => openMessage(m)}>
+                      <span>
+                        <strong>{m.sender}</strong> <span className="badge">{m.kind}</span>
+                        <br />
+                        <span className="subject">{m.subject}</span>
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => dropQuarantineItem(item, "Blocked")}
-                    >
-                      Block
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => dropQuarantineItem(item, "Reported")}
-                    >
-                      Report
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => dropQuarantineItem(item, "Deleted")}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="preview">
+              Accept/block actions for quarantined messages arrive with the
+              classification slice; for now they are read-only here.
+            </p>
           </section>
         )}
 
@@ -847,34 +593,17 @@ function App() {
             <h2>Onboarding — real local identity</h2>
             <p>
               Identity creation runs in Rust (`selo-client` via Tauri IPC):
-              BIP39 mnemonic + device keys, stored as an Argon2id-encrypted
-              backup blob you can copy below. Prototype storage only — the
-              OS keystore integration lands in a later slice.
+              BIP39 mnemonic + device keys. With the system keystore option,
+              the identity is stored in your OS keychain and unlocks
+              automatically on the next launch — no passphrase or backup
+              pasting needed day to day.
             </p>
-            {backendError && <p className="notice">{backendError}</p>}
             <div className="form">
-              <label>
-                Passphrase (backup encryption)
-                <input
-                  type="password"
-                  value={passphrase}
-                  onChange={(e) => setPassphrase(e.currentTarget.value)}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => void handleIdentityCreateKeystore()}
-              >
+              <button type="button" onClick={() => void handleIdentityCreateKeystore()}>
                 Create identity (system keystore)
               </button>
-              <button
-                type="button"
-                onClick={() => void handleIdentityUnlockKeystore()}
-              >
+              <button type="button" onClick={() => void handleIdentityUnlockKeystore()}>
                 Unlock from keystore
-              </button>
-              <button type="button" onClick={() => void handleIdentityCreate()}>
-                Create identity (passphrase backup, advanced)
               </button>
             </div>
             {identityInfo?.mnemonic && (
@@ -895,10 +624,7 @@ function App() {
               </p>
             )}
             <h3>Recover with your 24 words</h3>
-            <p>
-              Restores your root identity on this device (with fresh device
-              keys). Only on a device you trust.
-            </p>
+            <p>Restores your root identity on this device (with fresh device keys). Only on a device you trust.</p>
             <div className="form">
               <textarea
                 rows={3}
@@ -910,19 +636,34 @@ function App() {
                 Restore from recovery words
               </button>
             </div>
-            <h3>Unlock with passphrase backup (advanced)</h3>
+            <h3>Passphrase backup (advanced)</h3>
+            <p>
+              Portable alternative: create an encrypted backup blob below and
+              keep it yourself. Unlocking it requires pasting the backup and
+              using the same passphrase.
+            </p>
             <div className="form">
+              <label>
+                Passphrase (backup encryption)
+                <input
+                  type="password"
+                  value={passphrase}
+                  onChange={(e) => setPassphrase(e.currentTarget.value)}
+                />
+              </label>
+              <button type="button" onClick={() => void handleIdentityCreate()}>
+                Create identity (passphrase backup, advanced)
+              </button>
               <label>
                 Backup (base64)
                 <textarea
                   rows={4}
                   value={backupText}
                   onChange={(e) => setBackupText(e.currentTarget.value)}
-                  placeholder="Paste the backup text from creation…"
                 />
               </label>
               <button type="button" onClick={() => void handleIdentityUnlock()}>
-                Unlock
+                Unlock with passphrase backup
               </button>
             </div>
           </section>
@@ -930,12 +671,12 @@ function App() {
 
         {view === "settings" && (
           <section>
-            <h2>Settings &amp; Migration</h2>
+            <h2>Settings</h2>
             <form
               className="form"
               onSubmit={(e) => {
                 e.preventDefault();
-                setNotice("Settings saved (simulated).");
+                setNotice("Settings saved locally.");
               }}
             >
               <label>
@@ -965,22 +706,21 @@ function App() {
               </label>
               <button type="submit">Save settings</button>
             </form>
-
             <div className="card">
-              <h3>Migration from classic email (mockup)</h3>
+              <h3>Migration from classic email</h3>
               <p>
-                Local importer (IMAP/mbox) → invitations → listening bridge →
-                migration wizard. In this prototype the importer is a mockup:
-                no credentials, no network.
+                Local importer and SMTP bridge arrive in Phase 6 (see
+                MIGRATION.md). No classic-mail features are available in this
+                build yet.
               </p>
-              <button
-                type="button"
-                onClick={() =>
-                  setNotice("Importer is a mockup in S14 — arrives in Phase 6.")
-                }
-              >
-                Open migration wizard (mockup)
-              </button>
+            </div>
+            <div className="card">
+              <h3>About this build</h3>
+              <p>
+                SELO desktop (Tauri 2 + React), real local identity via
+                `selo-client`, sync against your relay. Development build —
+                not audited, do not use for sensitive communication.
+              </p>
             </div>
           </section>
         )}

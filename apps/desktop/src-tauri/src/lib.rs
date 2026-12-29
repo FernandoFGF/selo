@@ -61,8 +61,10 @@ struct AliasInfo {
 #[derive(Clone, Serialize)]
 struct GrantInfo {
     grant_id: String,
+    alias_id: String,
     grantee: String,
     category: String,
+    revoked: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -292,6 +294,8 @@ fn grant_issue(
     .map_err(|e| e.to_string())?;
     let info = GrantInfo {
         grant_id: hex_encode(&grant.grant_id),
+        alias_id: alias_id.clone(),
+        revoked: false,
         grantee: if grantee_kind == "domain" {
             grantee_domain
         } else {
@@ -321,6 +325,8 @@ struct OpenedMessageInfo {
     text: String,
     sender: String,
     signature_verified: bool,
+    space: String,
+    kind: String,
 }
 
 fn hex_fixed32(text: &str) -> Result<[u8; 32], String> {
@@ -527,14 +533,93 @@ async fn relay_fetch_inbox(
                 });
             }
         }
+        let space = match envelope.clear_header.kind {
+            selo_core::MessageKind::ContactRequest => "Quarantine".to_string(),
+            selo_core::MessageKind::Message => {
+                if matches!(
+                    envelope.clear_header.provenance,
+                    Some(selo_core::Provenance::LegacyBridge(_))
+                ) {
+                    "Quarantine".to_string()
+                } else if let Some(gid) = envelope.clear_header.grant_id {
+                    let category: Option<String> = {
+                        let session = state.0.lock().unwrap();
+                        match session
+                            .grants
+                            .iter()
+                            .find(|g| g.grant_id == hex_encode(&gid))
+                        {
+                            Some(g) => Some(g.category.clone()),
+                            None => match &session.provisioned {
+                                Some(prov) => match prov.store.list_grants() {
+                                    Ok(records) => records
+                                        .iter()
+                                        .find(|r| r.grant_id == gid)
+                                        .and_then(|r| selo_core::Grant::from_bytes(&r.doc).ok())
+                                        .map(|g| g.category.as_str().to_owned()),
+                                    Err(_) => None,
+                                },
+                                None => None,
+                            },
+                        }
+                    };
+                    match category.as_deref() {
+                        Some("personal") => "Personal".to_string(),
+                        Some("documents") => "Documents".to_string(),
+                        Some("commercial") => "Commercial".to_string(),
+                        _ => "Quarantine".to_string(),
+                    }
+                } else {
+                    "Quarantine".to_string()
+                }
+            }
+        };
         out.push(OpenedMessageInfo {
             subject: payload.subject,
             text: payload.text,
             sender,
             signature_verified: verified,
+            space,
+            kind: envelope.clear_header.kind.as_str().to_owned(),
         });
     }
     Ok(out)
+}
+
+#[tauri::command]
+async fn relay_revoke_grant(
+    alias_id: String,
+    grant_id: String,
+    relay_url: String,
+    state: State<'_, SessionState>,
+) -> Result<(), String> {
+    let identity = {
+        let session = state.0.lock().unwrap();
+        cloned_active_identity(&session)
+            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+    };
+    let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
+    let grant_bytes = hex_fixed32(&grant_id)?;
+    let revocation = identity
+        .issue_revocation(&alias_bytes, grant_bytes, now_unix(), Some("revoked in app".to_owned()))
+        .map_err(|e| e.to_string())?;
+    let client = selo_client::RelayClient::new(relay_url).map_err(|e| e.to_string())?;
+    client
+        .revoke_grant(&identity, &alias_bytes, &revocation)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut session = state.0.lock().unwrap();
+    if let Some(prov) = &session.provisioned {
+        let _ = prov
+            .store
+            .put_revocation(&grant_bytes, &alias_bytes, revocation.revoked_at);
+    }
+    for grant in session.grants.iter_mut() {
+        if grant.grant_id == grant_id {
+            grant.revoked = true;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -553,6 +638,10 @@ fn session_snapshot(state: State<'_, SessionState>) -> Result<SessionSnapshot, S
                 sign_pub: hex_encode(&r.sign_pub),
             })
             .collect();
+        let revoked_ids = prov
+            .store
+            .list_revoked_grant_ids()
+            .map_err(|e| e.to_string())?;
         let grants = prov
             .store
             .list_grants()
@@ -560,8 +649,10 @@ fn session_snapshot(state: State<'_, SessionState>) -> Result<SessionSnapshot, S
             .iter()
             .map(|r| GrantInfo {
                 grant_id: hex_encode(&r.grant_id),
+                alias_id: encode_alias_id(&r.alias_id),
                 grantee: r.grantee.clone(),
                 category: r.category.clone(),
+                revoked: revoked_ids.contains(&r.grant_id),
             })
             .collect();
         return Ok(SessionSnapshot {
@@ -594,6 +685,7 @@ pub fn run() {
             relay_register_alias,
             relay_send,
             relay_fetch_inbox,
+            relay_revoke_grant,
             session_snapshot
         ])
         .run(tauri::generate_context!())

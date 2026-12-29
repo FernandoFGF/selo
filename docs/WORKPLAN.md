@@ -429,6 +429,25 @@ El núcleo criptográfico no se toca durante el spike.
     en la UI, con el almacén cifrado. ✅ Siguiente: eventos SSE en la app y
     sustitución de los datos simulados restantes (bandeja/lectura reales).
 
+- [x] **S30 — Fase 4 (rodaja 4): app solo-real, clasificación al abrir y revocación.** (2026-12-29)
+  - [x] Eliminados todos los datos simulados de la UI (`data.ts` y pantallas de
+    ejemplo): al abrir, la app muestra únicamente identidad/alias/permisos/
+    bandeja reales (vacía si aún no hay nada), con el orden de uso explicado.
+  - [x] Clasificación local al abrir un mensaje del relay: `contact_request` y
+    procedencia `legacy_bridge` → Cuarentena; con grant, categoría del permiso
+    (personal/documents/commercial) → espacio correspondiente.
+  - [x] Revocación desde la app: comando `relay_revoke_grant` (firma y publica la
+    revocación en el relay) + tabla `revocations` en el almacén local para
+    reflejar el estado tras reiniciar.
+  - [x] Fixes de las pruebas manuales tras S29: args camelCase en IPC del relay,
+    auto-unlock desde el keystore al arrancar, ids base32 válidos en ejemplos
+    (ya retirados), recuperación desde las 24 palabras
+    (`provision_identity_from_mnemonic`) y ajustes persistidos en `localStorage`.
+    Puertas en verde (48 tests Rust + 1 frontend, deny/audit sobre 363 deps).
+  - *Hecho cuando:* abrir la app muestra solo funcionalidad real y un mensaje
+    abierto cae en su espacio correcto. ✅ Siguiente: eventos SSE en la app
+    (actualización sin pulsar Fetch) y bandeja persistente desde el almacén.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -479,4 +498,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S26 | Fase 4 rodaja 1: `selo-client` real (identidad/alias/grants/sobre) y comandos IPC Tauri cableados en onboarding/alias/permisos; siguiente: sync HTTP contra `selod` | `3f5a785` |
 | 2026-12-29 | S27 | Notas de revisión externa incorporadas al proyecto (pasarela SMTP como P0, direcciones gateway por servicio, honestidad FS/UX de recuperación, posicionamiento «soberano dentro, compatible fuera»); siguiente: sync HTTP contra `selod` | `0b35b43` |
 | 2026-12-29 | S28 | Fase 4 rodaja 2: sync HTTP en `selo-client` (RFC 9421, registro/grants/blobs/envío/inbox) con test real contra `selod` y paneles reales en la app; siguiente: keystore del SO + almacén local cifrado | `dd37011` |
-| 2026-12-29 | S29 | Fase 4 rodaja 3: keystore del SO (`keyring`) + almacén local SQLCipher (alias/grants/mensajes persistentes, auto-unlock en la app); siguiente: SSE en la app y bandeja real persistente | — |
+| 2026-12-29 | S29 | Fase 4 rodaja 3: keystore del SO (`keyring`) + almacén local SQLCipher (alias/grants/mensajes persistentes, auto-unlock en la app); siguiente: SSE en la app y bandeja real persistente | `3c6640d` |
+| 2026-12-29 | S30 | Fase 4 rodaja 4: app solo-real sin datos simulados, clasificación por espacios al abrir (grant→categoría, legacy/contact→Cuarentena) y revocación desde la app; incluye fixes de las pruebas manuales (camelCase IPC, auto-unlock, restauración por mnemónico, ajustes persistidos); siguiente: SSE en la app y bandeja persistente | — |

@@ -2,13 +2,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import App from "./App";
 
-describe("App scaffold", () => {
-  it("renders the SELO shell with the four spaces", () => {
+describe("App shell (real-only build)", () => {
+  it("renders the empty real inbox without simulated examples", () => {
     const html = renderToStaticMarkup(<App />);
     expect(html).toContain("SELO");
-    expect(html).toContain("Personal");
-    expect(html).toContain("Documents");
-    expect(html).toContain("Quarantine");
+    expect(html).toContain("Relay inbox");
     expect(html).toContain("Onboarding");
+    expect(html).toContain("create identity");
+    expect(html).not.toContain("INV-2026-118");
+    expect(html).not.toContain("simulated");
   });
 });

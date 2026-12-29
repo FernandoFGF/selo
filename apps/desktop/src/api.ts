@@ -18,8 +18,10 @@ export interface AliasInfo {
 
 export interface GrantInfo {
   grant_id: string;
+  alias_id: string;
   grantee: string;
   category: string;
+  revoked: boolean;
 }
 
 export interface SessionSnapshot {
@@ -86,6 +88,20 @@ export interface OpenedMessageInfo {
   text: string;
   sender: string;
   signature_verified: boolean;
+  space: string;
+  kind: string;
+}
+
+export function relayRevokeGrant(
+  aliasId: string,
+  grantId: string,
+  relayUrl: string,
+): Promise<void> {
+  return invoke<void>("relay_revoke_grant", {
+    aliasId,
+    grantId,
+    relayUrl,
+  });
 }
 
 export function relayRegisterAlias(

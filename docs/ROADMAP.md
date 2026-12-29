@@ -154,6 +154,12 @@ de contacto con PoW llega a Cuarentena y sin PoW se rechaza; guía de auto-hospe
 **Objetivo:** la app visual de la fase 1 funciona de verdad contra `selod`: identidad real,
 permisos reales, mensajes cifrados reales, sin CLI.
 
+> Avance S26–S30: `selo-client` real (identidad, keystore del SO, almacén local
+> SQLCipher, sync HTTP contra `selod`), app **solo-real** (sin datos simulados),
+> restauración por mnemónico, clasificación por espacios al abrir y revocación
+> desde la app. Pendiente: eventos SSE en la app, bandeja persistente, renovar/
+> cuotas en el gestor de permisos, cuarentena accionable y empaquetado final.
+
 - [ ] `selo-client` en Rust: `IdentityManager`, `Keystore` (Keychain, Credential Manager,
       Secret Service, fallback passphrase), `LocalStore` SQLite cifrado (SQLCipher),
       `SyncEngine`, `Outbox`, `RulesEngine`, `GrantManager`.

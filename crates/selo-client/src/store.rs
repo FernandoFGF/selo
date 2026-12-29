@@ -5,6 +5,7 @@
 //! shows: aliases, issued grants (full signed docs) and opened messages
 //! (with decrypted attachment bytes, protected by the DB encryption).
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use rusqlite::{Connection, params};
@@ -106,6 +107,11 @@ impl LocalStore {
                  text TEXT NOT NULL,
                  attachment_name TEXT,
                  attachment_data BLOB
+             );
+             CREATE TABLE IF NOT EXISTS revocations (
+                 grant_id BLOB PRIMARY KEY,
+                 alias_id BLOB NOT NULL,
+                 revoked_at INTEGER NOT NULL
              );",
         )
         .map_err(store_err)?;
@@ -241,6 +247,42 @@ impl LocalStore {
             )
             .map_err(store_err)?;
         Ok(())
+    }
+
+    /// Records a local revocation marker for a grant.
+    pub fn put_revocation(
+        &self,
+        grant_id: &[u8; 32],
+        alias_id: &[u8; 16],
+        revoked_at: u64,
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO revocations (grant_id, alias_id, revoked_at) \
+                 VALUES (?1, ?2, ?3)",
+                params![grant_id.as_slice(), alias_id.as_slice(), revoked_at as i64],
+            )
+            .map_err(store_err)?;
+        Ok(())
+    }
+
+    /// Grant ids revoked locally (for display state).
+    pub fn list_revoked_grant_ids(&self) -> Result<HashSet<[u8; 32]>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT grant_id FROM revocations")
+            .map_err(store_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, Vec<u8>>(0))
+            .map_err(store_err)?;
+        let mut out = HashSet::new();
+        for row in rows {
+            let bytes = row.map_err(store_err)?;
+            if let Ok(id) = <[u8; 32]>::try_from(bytes.as_slice()) {
+                out.insert(id);
+            }
+        }
+        Ok(out)
     }
 
     /// Lists message records for one alias in insertion order.
