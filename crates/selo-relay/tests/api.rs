@@ -7,7 +7,7 @@ use selo_core::{
     AliasPolicy, Category, Grant, GrantConstraints, Grantee, PolicyDevice, PolicyLimits,
     PolicyState, Revocation, derive_alias,
 };
-use selo_relay::{AppState, router};
+use selo_relay::{AppState, S3Client, router};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tower::util::ServiceExt;
 
@@ -752,4 +752,162 @@ async fn postgres_persistence_roundtrip() {
         .execute(&pool)
         .await
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn janitor_deletes_expired_message() {
+    let (alias_id, derived, key) = fixture();
+    let state = AppState::new("relay.example");
+    let app = router(state.clone());
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        signed_policy(alias_id, &derived, &key, 1)
+            .to_bytes()
+            .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    let sender_pub = sender_key.verifying_key().to_bytes();
+    let grant = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Key { pubkey: sender_pub },
+        Category::Documents,
+        GrantConstraints {
+            max_messages: 10,
+            period_days: 30,
+            rate_per_day: 10,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        1_767_225_600,
+        1_798_761_600,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        grant.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let mut header = selo_core::ClearHeader {
+        message_id: [61u8; 16],
+        alias_id,
+        domain: "relay.example".to_owned(),
+        created_at: now_unix(),
+        expires_at: Some(now_unix() - 10),
+        kind: selo_core::MessageKind::Message,
+        content_size: 0,
+        grant_id: Some(grant.grant_id),
+        provenance: None,
+        admission: None,
+        blobs: vec![],
+    };
+    let payload = selo_core::Payload {
+        sender: selo_core::Sender::Key {
+            pubkey: sender_pub,
+            display: None,
+        },
+        subject: "Expiring".to_owned(),
+        text: "gone soon".to_owned(),
+        html_sanitized: None,
+        attachments: vec![],
+        thread_id: None,
+        reply_to: None,
+        created_at: now_unix(),
+        legacy: None,
+    };
+    let mut envelope = seal_test_envelope(&mut header, &payload, [1u8; 16], derived.agree_pub);
+    envelope.sender_signature =
+        Some(selo_core::sign_sender(&header, &envelope.ciphertext, &sender_key).unwrap());
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        submission_bytes(&envelope, None),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "body: {}",
+        String::from_utf8_lossy(&body)
+    );
+
+    selo_relay::run_janitor(&state).await.unwrap();
+
+    let (status, body) = request_signed(
+        app.clone(),
+        "GET",
+        &format!("/v1/aliases/{alias_text}/events?since=0&timeout=0"),
+        vec![],
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(events["events"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn s3_blob_roundtrip_when_configured() {
+    let Ok(endpoint) = std::env::var("SELO_TEST_S3_ENDPOINT") else {
+        eprintln!("skipping S3 test: SELO_TEST_S3_ENDPOINT unset");
+        return;
+    };
+    let client = S3Client::new(
+        endpoint,
+        "selo-test-blobs",
+        "minioadmin",
+        "minioadmin",
+        "us-east-1",
+    );
+    let mut state = AppState::new("relay.example");
+    state.enable_s3(client.clone()).await.unwrap();
+    let app = router(state);
+
+    let uploader = ed25519_dalek::SigningKey::from_bytes(&[11u8; 32]);
+    let (blob_id, ciphertext) =
+        selo_core::encrypt_blob(b"s3 blob", &[4u8; 32], &[5u8; 24]).unwrap();
+    let blob_text = selo_core::base32::encode(&blob_id);
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/blobs/{blob_text}"),
+        ciphertext.clone(),
+        &uploader,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // The object really is in S3, and the relay serves it back.
+    assert_eq!(client.get_object(&blob_text).await.unwrap(), ciphertext);
+    let (status, body) = request_signed(
+        app.clone(),
+        "GET",
+        &format!("/v1/blobs/{blob_text}"),
+        vec![],
+        &uploader,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, ciphertext);
+
+    client.delete_object(&blob_text).await.unwrap();
 }

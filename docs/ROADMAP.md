@@ -111,7 +111,7 @@ abre y verifica); manipular cualquier byte relevante falla; vectores congelados.
 cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 
 - [x] Modelo de datos (migraciones `sqlx`): `aliases`, `grants`, `revocations`, `usage`,
-      `challenges`, `messages`, `blobs` (S21; blobs en Postgres hasta moverlos a S3).
+      `challenges`, `messages`, `blobs` (S21; blobs a S3 en S22).
 - [x] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
       temporal, claves de alias y `grantee` (S20; atestación DNS de grantees pendiente).
 - [x] `POST /v1/aliases`, `POST/GET policy`, `GET /.well-known/selo` (S19, en memoria;
@@ -126,9 +126,9 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
       básico; streaming SSE completo pendiente).
 - [x] `POST /grants`, `POST /revocations` (idempotentes, firmados) (S19; efecto
       inmediato al entregar mensajes llega con `POST /messages`).
-- [ ] Blobs: `POST/GET /v1/blobs`, URL opacas, TTL, cuotas, límites. (`POST/GET` con
-      autorización ✅ S20 en memoria; TTL/cuotas con persistencia.)
-- [ ] Retención y borrado (entrega confirmada o TTL); `janitor`.
+- [x] Blobs: `POST/GET /v1/blobs` (autorización ✅ S20; almacenamiento S3 RustFS y TTL
+      de huérfanos ✅ S22; cuotas por alias, en la rodaja de límites).
+- [x] Retención y borrado (entrega confirmada o TTL); `janitor` (S22, bucle de 60 s en `selod`).
 - [ ] Rate limiting por IP/clave/alias, límites de cuerpo, timeouts, protección DoS básica.
 - [ ] Logs estructurados sin contenido ni asunto; `/healthz` (✅ S19); métricas Prometheus.
 - [ ] Configuración TOML + entorno; imagen Docker; `docker compose` de demo.

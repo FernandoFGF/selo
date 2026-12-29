@@ -15,6 +15,9 @@
 //! The relay never sees plaintext and never handles money (ADR-0003).
 
 pub mod auth;
+pub mod s3;
+
+pub use s3::S3Client;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -47,6 +50,7 @@ struct Challenge {
 #[derive(Clone)]
 struct StoredMessage {
     seq: u64,
+    message_id: [u8; 16],
     envelope_bytes: Vec<u8>,
     sha256: [u8; 32],
     space: String,
@@ -86,6 +90,8 @@ pub struct AppState {
     blobs: Arc<RwLock<HashMap<[u8; 32], StoredBlob>>>,
     nonces: Arc<Mutex<HashMap<(String, String), u64>>>,
     pool: Option<sqlx::PgPool>,
+    s3: Option<Arc<S3Client>>,
+    ttl_secs: u64,
 }
 
 impl AppState {
@@ -97,7 +103,24 @@ impl AppState {
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),
             pool: None,
+            s3: None,
+            ttl_secs: 30 * 86_400,
         }
+    }
+
+    /// Enables S3 blob storage (ensures the bucket exists first).
+    pub async fn enable_s3(
+        &mut self,
+        client: S3Client,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        client.ensure_bucket().await?;
+        self.s3 = Some(Arc::new(client));
+        Ok(())
+    }
+
+    /// Sets the message/blob retention TTL used by the janitor.
+    pub fn set_ttl_secs(&mut self, ttl_secs: u64) {
+        self.ttl_secs = ttl_secs;
     }
 
     /// Creates state backed by Postgres: connects, migrates and hydrates
@@ -123,6 +146,8 @@ impl AppState {
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),
             pool: Some(pool),
+            s3: None,
+            ttl_secs: 30 * 86_400,
         };
         state.hydrate().await?;
         Ok(state)
@@ -267,6 +292,7 @@ impl AppState {
                 }
                 stored.messages.push(StoredMessage {
                     seq,
+                    message_id: mid,
                     envelope_bytes: envelope,
                     sha256: sha_arr,
                     space,
@@ -504,6 +530,143 @@ async fn persist_message(
             .await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Retention pass (RFC-0004 §6): deletes delivered or expired messages,
+/// blobs that are no longer referenced (and orphan blobs past their
+/// upload TTL), expired challenges and stale rate timestamps — in memory
+/// first, then in Postgres/S3 when configured. Safe to call repeatedly.
+pub async fn run_janitor(state: &AppState) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let now = auth::now_unix();
+    let mut deleted_messages: Vec<([u8; 16], u64)> = Vec::new();
+    let mut deleted_challenges: Vec<([u8; 16], [u8; 32])> = Vec::new();
+    let mut referenced_blobs: HashSet<[u8; 32]> = HashSet::new();
+    let mut candidate_blobs: HashSet<[u8; 32]> = HashSet::new();
+
+    {
+        let mut aliases = state.aliases.write().await;
+        for (alias_id, stored) in aliases.iter_mut() {
+            let device_pub_by_id: HashMap<[u8; 16], [u8; 32]> = stored
+                .policy
+                .devices
+                .iter()
+                .map(|d| (d.device_id, d.sign_pub))
+                .collect();
+            let mut retained: Vec<StoredMessage> = Vec::new();
+            for msg in stored.messages.drain(..) {
+                let parsed = Envelope::from_bytes(&msg.envelope_bytes).ok();
+                let expired = match &parsed {
+                    Some(env) => match env.clear_header.expires_at {
+                        Some(exp) => now >= exp,
+                        None => now >= msg.accepted_at.saturating_add(state.ttl_secs),
+                    },
+                    None => false,
+                };
+                let delivered = match &parsed {
+                    Some(env) => {
+                        let current: Vec<_> = env
+                            .recipients
+                            .iter()
+                            .filter(|r| device_pub_by_id.contains_key(&r.device_id))
+                            .collect();
+                        (!current.is_empty()
+                            && current.iter().all(|r| {
+                                let pubkey = device_pub_by_id[&r.device_id];
+                                stored.device_progress.get(&pubkey).copied().unwrap_or(0) >= msg.seq
+                            }))
+                            || (!env.recipients.is_empty()
+                                && env
+                                    .recipients
+                                    .iter()
+                                    .all(|r| !device_pub_by_id.contains_key(&r.device_id)))
+                    }
+                    None => false,
+                };
+                if expired || delivered {
+                    deleted_messages.push((*alias_id, msg.seq));
+                    if let Some(env) = &parsed {
+                        for blob_id in &env.clear_header.blobs {
+                            candidate_blobs.insert(*blob_id);
+                        }
+                    }
+                } else {
+                    if let Some(env) = &parsed {
+                        for blob_id in &env.clear_header.blobs {
+                            referenced_blobs.insert(*blob_id);
+                        }
+                    }
+                    retained.push(msg);
+                }
+            }
+            stored.messages = retained;
+            stored.message_index.clear();
+            for (index, msg) in stored.messages.iter().enumerate() {
+                stored
+                    .message_index
+                    .insert((*alias_id, msg.message_id), index);
+            }
+            for (challenge_id, challenge) in stored.challenges.iter() {
+                if challenge.expires_at <= now {
+                    deleted_challenges.push((*alias_id, *challenge_id));
+                }
+            }
+            stored.challenges.retain(|_, ch| ch.expires_at > now);
+            for timestamps in stored.grant_timestamps.values_mut() {
+                timestamps.retain(|ts| ts + 86_400 > now);
+            }
+        }
+    }
+
+    let mut deleted_blobs: Vec<[u8; 32]> = Vec::new();
+    {
+        let mut blobs = state.blobs.write().await;
+        for blob_id in candidate_blobs {
+            if !referenced_blobs.contains(&blob_id) {
+                deleted_blobs.push(blob_id);
+            }
+        }
+        let orphans: Vec<[u8; 32]> = blobs
+            .iter()
+            .filter(|(_, blob)| blob.alias_id.is_none() && blob.expires_at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        deleted_blobs.extend(orphans);
+        for blob_id in &deleted_blobs {
+            blobs.remove(blob_id);
+        }
+    }
+
+    if let Some(pool) = &state.pool {
+        let mut tx = pool.begin().await?;
+        for (alias_id, seq) in &deleted_messages {
+            sqlx::query("DELETE FROM messages WHERE alias_id = $1 AND seq = $2")
+                .bind(alias_id.as_slice())
+                .bind(*seq as i64)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for blob_id in &deleted_blobs {
+            sqlx::query("DELETE FROM blobs WHERE blob_id = $1")
+                .bind(blob_id.as_slice())
+                .execute(&mut *tx)
+                .await?;
+        }
+        for (alias_id, challenge_id) in &deleted_challenges {
+            sqlx::query("DELETE FROM challenges WHERE alias_id = $1 AND challenge_id = $2")
+                .bind(alias_id.as_slice())
+                .bind(challenge_id.as_slice())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+
+    if let Some(s3) = &state.s3 {
+        for blob_id in &deleted_blobs {
+            let _ = s3.delete_object(&base32_encode(blob_id)).await;
+        }
+    }
     Ok(())
 }
 
@@ -1288,6 +1451,7 @@ async fn submit_message(
     let seq = stored.messages.len() as u64 + 1;
     stored.messages.push(StoredMessage {
         seq,
+        message_id: header.message_id,
         envelope_bytes,
         sha256: envelope_sha,
         space: space.clone(),
@@ -1492,20 +1656,38 @@ async fn upload_blob(
     };
     let mut blobs = state.blobs.write().await;
     if let Some(existing) = blobs.get(&blob_id) {
-        if existing.ciphertext == body.as_ref() {
+        let existing_bytes = if let Some(s3) = &state.s3 {
+            match s3.get_object(&base32_encode(&blob_id)).await {
+                Ok(bytes) => bytes,
+                Err(_) => return internal_error(),
+            }
+        } else {
+            existing.ciphertext.clone()
+        };
+        if existing_bytes == body.as_ref() {
             return (
                 StatusCode::OK,
-                Json(
-                    json!({"blob_id": base32_encode(&blob_id), "size": existing.ciphertext.len()}),
-                ),
+                Json(json!({"blob_id": base32_encode(&blob_id), "size": existing_bytes.len()})),
             )
                 .into_response();
         }
         return error(StatusCode::CONFLICT, "conflict");
     }
+    if let Some(s3) = &state.s3
+        && s3
+            .put_object(&base32_encode(&blob_id), &body)
+            .await
+            .is_err()
+    {
+        return internal_error();
+    }
     let size = body.len();
     let blob = StoredBlob {
-        ciphertext: body.to_vec(),
+        ciphertext: if state.s3.is_some() {
+            Vec::new()
+        } else {
+            body.to_vec()
+        },
         uploader: auth.pubkey,
         alias_id: None,
         expires_at: auth::now_unix() + 86_400,
@@ -1570,9 +1752,19 @@ async fn download_blob(
     if !authorized {
         return error(StatusCode::UNAUTHORIZED, "authentication_failed");
     }
+    let bytes = if let Some(s3) = &state.s3 {
+        match s3.get_object(&base32_encode(&blob_id)).await {
+            Ok(bytes) => bytes,
+            // Pre-S3 rows may only exist in memory/Postgres ciphertext.
+            Err(_) if !ciphertext.is_empty() => ciphertext,
+            Err(_) => return error(StatusCode::NOT_FOUND, "blob_not_found"),
+        }
+    } else {
+        ciphertext
+    };
     (
         [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
-        ciphertext,
+        bytes,
     )
         .into_response()
 }

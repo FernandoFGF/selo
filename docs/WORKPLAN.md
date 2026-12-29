@@ -304,6 +304,22 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* el relay persiste en Postgres y se rehidrata tras reiniciar. ✅
     Siguiente: blobs a S3 (RustFS), retención/janitor, SSE y atestación DNS.
 
+- [x] **S22 — Fase 3 (rodaja 4): blobs a S3 + retención/janitor.** (2026-12-29)
+  - [x] Cliente S3 mínimo propio (`selo-relay/src/s3.rs`, SigV4 + HTTP/1.1, sin SDK):
+    `ensure_bucket`/`put`/`get`/`delete`, con su firma contrastada contra un valor de
+    referencia calculado independientemente. Con `SELO_S3_ENDPOINT`, los blobs se
+    guardan en RustFS (metadatos en Postgres, ciphertext vacío en la fila).
+  - [x] Janitor (`run_janitor`, bucle de 60 s en `selod`): borra mensajes entregados
+    (progreso de todos los dispositivos destinatarios en la política vigente) o
+    caducados (TTL por defecto 30 días o `expires_at` del sobre), blobs huérfanos
+    caducados y no referenciados, retos vencidos y timestamps de rate antiguos — en
+    memoria, Postgres y S3.
+  - [x] Tests: roundtrip S3 real contra RustFS del compose (gateado por
+    `SELO_TEST_S3_ENDPOINT`, también en el job `relay-db` de CI) y janitor con
+    mensaje caducado. Puertas en verde (37 tests en total).
+  - *Hecho cuando:* blobs viven en S3 y la retención borra lo entregado/caducado. ✅
+    Siguiente: streaming SSE, atestación DNS `_selo` y trait `AdmissionProvider`.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -346,4 +362,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S18 | Fase 2 cierre: proptest + 4 fuzz targets (1.000 runs c/u sin crashes) + CLI `selo-dev` con demo A→B completa; siguiente: Fase 3 (relay MVP `selod`) | `06ccdf8` |
 | 2026-12-29 | S19 | Fase 3 rodaja 1: `selod` (axum) con descubrimiento/política/grants/revocaciones/usage en memoria + `docker-compose.yml` (Postgres/MinIO, sin validar con Docker: no instalado); siguiente: persistencia Postgres + auth RFC 9421 | `ca76898` |
 | 2026-12-29 | S20 | Fase 3 rodaja 2: auth RFC 9421 con roles + `POST /v1/messages` (admisión PoW/grants, cuota atómica, idempotencia, clasificación legacy), inbox/events y blobs en memoria; siguiente: persistencia Postgres/S3 (requiere instalar Docker) | `4de8c80` |
-| 2026-12-29 | S21 | Fase 3 rodaja 3: Docker verificado (OrbStack), compose levantado (Postgres + RustFS S3; MinIO retirado upstream en 2026) y persistencia Postgres (sqlx, migraciones, hidratación + write-through); siguiente: blobs a S3, retención/janitor, SSE, DNS `_selo` | — |
+| 2026-12-29 | S21 | Fase 3 rodaja 3: Docker verificado (OrbStack), compose levantado (Postgres + RustFS S3; MinIO retirado upstream en 2026) y persistencia Postgres (sqlx, migraciones, hidratación + write-through); siguiente: blobs a S3, retención/janitor, SSE, DNS `_selo` | `7ac84dc` |
+| 2026-12-29 | S22 | Fase 3 rodaja 4: blobs a S3 (cliente SigV4 propio contra RustFS real) + janitor de retención (entregados/caducados, huérfanos, retos); siguiente: SSE en streaming, DNS `_selo`, `AdmissionProvider` | — |
