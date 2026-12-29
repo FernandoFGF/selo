@@ -73,6 +73,7 @@ region = "us-east-1"
 | `SELO_S3_ENDPOINT` (+ `SELO_S3_BUCKET/ACCESS_KEY/SECRET_KEY/REGION`) | Almacenamiento de blobs; sin endpoint, los blobs viven en Postgres |
 | `SELO_TTL_SECS` | Retención de mensajes/blobs (defecto 30 días) |
 | `SELO_LOG` | Filtro de logs (defecto `info`) |
+| `SELO_PUBLIC_SCHEME` | Esquema público para `@target-uri` RFC 9421 (defecto `https`; usa `http` solo en LAN/desarrollo; `X-Forwarded-Proto` tiene prioridad) |
 
 En el compose, `selod` espera a que Postgres y el S3 estén sanos
 (`depends_on: condition: service_healthy`) y usa las credenciales de

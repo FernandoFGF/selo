@@ -44,19 +44,76 @@ export function aliasCreate(label: string, domain?: string): Promise<AliasInfo> 
 }
 
 export interface GrantIssueArgs {
-  alias_id: string;
-  grantee_kind: string;
-  grantee_domain: string;
-  grantee_pub: string;
+  aliasId: string;
+  granteeKind: string;
+  granteeDomain: string;
+  granteePub: string;
   category: string;
-  max_messages: number;
-  period_days: number;
-  rate_per_day: number;
+  maxMessages: number;
+  periodDays: number;
+  ratePerDay: number;
   label: string | null;
 }
 
 export function grantIssue(args: GrantIssueArgs): Promise<GrantInfo> {
-  return invoke<GrantInfo>("grant_issue", { ...args });
+  return invoke<GrantInfo>("grant_issue", {
+    alias_id: args.aliasId,
+    grantee_kind: args.granteeKind,
+    grantee_domain: args.granteeDomain,
+    grantee_pub: args.granteePub,
+    category: args.category,
+    max_messages: args.maxMessages,
+    period_days: args.periodDays,
+    rate_per_day: args.ratePerDay,
+    label: args.label,
+  });
+}
+
+export interface OpenedMessageInfo {
+  subject: string;
+  text: string;
+  sender: string;
+  signature_verified: boolean;
+}
+
+export function relayRegisterAlias(
+  aliasId: string,
+  relayUrl: string,
+): Promise<AliasInfo> {
+  return invoke<AliasInfo>("relay_register_alias", {
+    alias_id: aliasId,
+    relay_url: relayUrl,
+  });
+}
+
+export function relaySend(args: {
+  aliasId: string;
+  grantId: string;
+  relayUrl: string;
+  toDeviceId: string;
+  toEncPub: string;
+  subject: string;
+  text: string;
+}): Promise<string> {
+  return invoke<string>("relay_send", {
+    alias_id: args.aliasId,
+    grant_id: args.grantId,
+    relay_url: args.relayUrl,
+    to_device_id: args.toDeviceId,
+    to_enc_pub: args.toEncPub,
+    subject: args.subject,
+    text: args.text,
+  });
+}
+
+export function relayFetchInbox(
+  aliasId: string,
+  relayUrl: string,
+): Promise<OpenedMessageInfo[]> {
+  return invoke<OpenedMessageInfo[]>("relay_fetch_inbox", {
+    alias_id: aliasId,
+    relay_url: relayUrl,
+  });
 }
 
 export function sessionSnapshot(): Promise<SessionSnapshot> {

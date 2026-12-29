@@ -6,10 +6,14 @@ import {
   grantIssue,
   identityCreate,
   identityUnlock,
+  relayFetchInbox,
+  relayRegisterAlias,
+  relaySend,
   sessionSnapshot,
   type AliasInfo,
   type GrantInfo,
   type IdentityInfo,
+  type OpenedMessageInfo,
 } from "./api";
 import "./App.css";
 import {
@@ -94,6 +98,13 @@ function App() {
   const [grantDomain, setGrantDomain] = useState("shop.example");
   const [grantPub, setGrantPub] = useState("");
   const [grantCategory, setGrantCategory] = useState("documents");
+  const [relayAliasId, setRelayAliasId] = useState("");
+  const [relayGrantId, setRelayGrantId] = useState("");
+  const [relayToDeviceId, setRelayToDeviceId] = useState("");
+  const [relayToEncPub, setRelayToEncPub] = useState("");
+  const [relaySubject, setRelaySubject] = useState("");
+  const [relayText, setRelayText] = useState("");
+  const [realInbox, setRealInbox] = useState<OpenedMessageInfo[]>([]);
 
   useEffect(() => {
     sessionSnapshot()
@@ -134,6 +145,7 @@ function App() {
       const alias = await aliasCreate(realAliasLabel || "Alias");
       setRealAliases((prev) => [...prev, alias]);
       setGrantAliasId(alias.alias_id);
+      setRelayAliasId(alias.alias_id);
       setBackendError("");
     } catch (e) {
       setBackendError(String(e));
@@ -143,19 +155,58 @@ function App() {
   async function handleRealGrant() {
     try {
       const grant = await grantIssue({
-        alias_id: grantAliasId,
-        grantee_kind: grantKind,
-        grantee_domain: grantDomain,
-        grantee_pub: grantPub,
+        aliasId: grantAliasId,
+        granteeKind: grantKind,
+        granteeDomain: grantDomain,
+        granteePub: grantPub,
         category: grantCategory,
-        max_messages: 100,
-        period_days: 30,
-        rate_per_day: 10,
+        maxMessages: 100,
+        periodDays: 30,
+        ratePerDay: 10,
         label: null,
       });
       setRealGrants((prev) => [...prev, grant]);
+      setRelayGrantId(grant.grant_id);
       setBackendError("");
       setNotice(`Permission issued (real): ${grant.grant_id.slice(0, 16)}…`);
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleRelayRegister(forAlias?: string) {
+    try {
+      await relayRegisterAlias(forAlias ?? relayAliasId, relayUrl);
+      setBackendError("");
+      setNotice("Alias registered on relay (real).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleRelaySend() {
+    try {
+      const space = await relaySend({
+        aliasId: relayAliasId,
+        grantId: relayGrantId,
+        relayUrl,
+        toDeviceId: relayToDeviceId,
+        toEncPub: relayToEncPub,
+        subject: relaySubject,
+        text: relayText,
+      });
+      setBackendError("");
+      setNotice(`Delivered via relay (real) into space: ${space}`);
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleRelayFetchInbox() {
+    try {
+      const messages = await relayFetchInbox(relayAliasId, relayUrl);
+      setRealInbox(messages);
+      setBackendError("");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -290,6 +341,38 @@ function App() {
         {view === "inbox" && (
           <section>
             <h2>Inbox</h2>
+            <div className="card">
+              <h3>Relay inbox (real)</h3>
+              <p>
+                Relay: <code>{relayUrl}</code> (change it in Settings)
+              </p>
+              <div className="form inline">
+                <input
+                  value={relayAliasId}
+                  onChange={(e) => setRelayAliasId(e.currentTarget.value)}
+                  placeholder="Alias id (base32)"
+                />
+                <button type="button" onClick={() => void handleRelayFetchInbox()}>
+                  Fetch &amp; open
+                </button>
+              </div>
+              {backendError && <p className="notice">{backendError}</p>}
+              {realInbox.length > 0 ? (
+                <ul className="list">
+                  {realInbox.map((m, i) => (
+                    <li key={i}>
+                      <strong>{m.subject}</strong> — {m.sender}{" "}
+                      {m.signature_verified ? "✓ verified" : "(unverified)"}
+                      <br />
+                      {m.text}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>No real messages fetched yet (examples below are simulated).</p>
+              )}
+            </div>
+            <h3>Examples (simulated)</h3>
             <div className="tabs">
               {SPACES.map((s) => (
                 <button
@@ -353,6 +436,64 @@ function App() {
         {view === "compose" && (
           <section>
             <h2>Compose</h2>
+            <div className="card">
+              <h3>Send via relay (real)</h3>
+              <p>
+                Relay: <code>{relayUrl}</code>. Seal + submit runs in Rust
+                (`selo-client` sync); for a self-test use your own device id /
+                enc pub from Onboarding as the recipient.
+              </p>
+              {backendError && <p className="notice">{backendError}</p>}
+              <div className="form">
+                <label>
+                  Recipient alias id
+                  <input
+                    value={relayAliasId}
+                    onChange={(e) => setRelayAliasId(e.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  Grant id (hex)
+                  <input
+                    value={relayGrantId}
+                    onChange={(e) => setRelayGrantId(e.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  Recipient device id (hex)
+                  <input
+                    value={relayToDeviceId}
+                    onChange={(e) => setRelayToDeviceId(e.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  Recipient enc pub (hex)
+                  <input
+                    value={relayToEncPub}
+                    onChange={(e) => setRelayToEncPub(e.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  Subject
+                  <input
+                    value={relaySubject}
+                    onChange={(e) => setRelaySubject(e.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  Message
+                  <textarea
+                    rows={4}
+                    value={relayText}
+                    onChange={(e) => setRelayText(e.currentTarget.value)}
+                  />
+                </label>
+                <button type="button" onClick={() => void handleRelaySend()}>
+                  Seal &amp; send via relay
+                </button>
+              </div>
+            </div>
+            <h3>Examples (simulated)</h3>
             <form
               className="form"
               onSubmit={(e) => {
@@ -420,7 +561,16 @@ function App() {
                 <ul className="list">
                   {realAliases.map((a) => (
                     <li key={a.alias_id}>
-                      <strong>{a.label}</strong> <code>{a.address}</code>
+                      <strong>{a.label}</strong> <code>{a.address}</code>{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRelayAliasId(a.alias_id);
+                          void handleRelayRegister(a.alias_id);
+                        }}
+                      >
+                        Register on relay
+                      </button>
                     </li>
                   ))}
                 </ul>

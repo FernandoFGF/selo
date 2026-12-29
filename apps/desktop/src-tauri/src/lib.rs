@@ -202,6 +202,208 @@ fn grant_issue(
     Ok(info)
 }
 
+#[derive(Clone, serde::Serialize)]
+struct OpenedMessageInfo {
+    subject: String,
+    text: String,
+    sender: String,
+    signature_verified: bool,
+}
+
+fn hex_fixed32(text: &str) -> Result<[u8; 32], String> {
+    (0..32)
+        .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|_| "expected 64 hex chars".to_owned())?
+        .try_into()
+        .map_err(|_| "expected 32 bytes".to_owned())
+}
+
+fn hex_fixed16(text: &str) -> Result<[u8; 16], String> {
+    (0..16)
+        .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|_| "expected 32 hex chars".to_owned())?
+        .try_into()
+        .map_err(|_| "expected 16 bytes".to_owned())
+}
+
+#[tauri::command]
+async fn relay_register_alias(
+    alias_id: String,
+    relay_url: String,
+    state: State<'_, SessionState>,
+) -> Result<AliasInfo, String> {
+    let identity = {
+        let session = state.0.lock().unwrap();
+        session
+            .identity
+            .clone()
+            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+    };
+    let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
+    let derived = identity
+        .derive_alias(&alias_bytes)
+        .map_err(|e| e.to_string())?;
+    let policy = identity.initial_policy(
+        alias_bytes,
+        "relay.example".to_owned(),
+        "https://relay.example".to_owned(),
+        selo_core::PolicyState::Active,
+        vec![Category::Documents, Category::Personal],
+        selo_core::Admission::GrantsOnly,
+        selo_core::PolicyLimits {
+            max_message_bytes: 1_048_576,
+            max_attachment_bytes: 10_485_760,
+            contact_request_max_bytes: 16_384,
+        },
+        now_unix(),
+    )
+    .map_err(|e| e.to_string())?;
+    let client = selo_client::RelayClient::new(relay_url).map_err(|e| e.to_string())?;
+    client
+        .register_alias(&identity, &policy)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(AliasInfo {
+        label: "Alias".to_owned(),
+        address: format!("{alias_id}@relay.example"),
+        alias_id,
+        sign_pub: hex_encode(&derived.sign_pub),
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn relay_send(
+    alias_id: String,
+    grant_id: String,
+    relay_url: String,
+    to_device_id: String,
+    to_enc_pub: String,
+    subject: String,
+    text: String,
+    state: State<'_, SessionState>,
+) -> Result<String, String> {
+    let identity = {
+        let session = state.0.lock().unwrap();
+        session
+            .identity
+            .clone()
+            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+    };
+    let mut header = selo_core::ClearHeader {
+        message_id: {
+            use rand::RngCore as _;
+            let mut id = [0u8; 16];
+            rand::rng().fill_bytes(&mut id);
+            id
+        },
+        alias_id: decode_alias_id(&alias_id).map_err(|e| e.to_string())?,
+        domain: "relay.example".to_owned(),
+        created_at: now_unix(),
+        expires_at: None,
+        kind: selo_core::MessageKind::Message,
+        content_size: 0,
+        grant_id: Some(hex_fixed32(&grant_id)?),
+        provenance: None,
+        admission: None,
+        blobs: vec![],
+    };
+    let payload = selo_core::Payload {
+        sender: selo_core::Sender::Key {
+            pubkey: identity.device_sign_pub(),
+            display: None,
+        },
+        subject,
+        text,
+        html_sanitized: None,
+        attachments: vec![],
+        thread_id: None,
+        reply_to: None,
+        created_at: now_unix(),
+        legacy: None,
+    };
+    let mut key = [0u8; 32];
+    let mut nonce = [0u8; 24];
+    {
+        use rand::RngCore as _;
+        rand::rng().fill_bytes(&mut key);
+        rand::rng().fill_bytes(&mut nonce);
+    }
+    let envelope = identity
+        .seal_message(
+            &mut header,
+            &payload,
+            &hex_fixed16(&to_device_id)?,
+            &hex_fixed32(&to_enc_pub)?,
+            key,
+            nonce,
+        )
+        .map_err(|e| e.to_string())?;
+    let client = selo_client::RelayClient::new(relay_url).map_err(|e| e.to_string())?;
+    client
+        .submit_message(&identity.device_signing_key(), &envelope)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn relay_fetch_inbox(
+    alias_id: String,
+    relay_url: String,
+    state: State<'_, SessionState>,
+) -> Result<Vec<OpenedMessageInfo>, String> {
+    let identity = {
+        let session = state.0.lock().unwrap();
+        session
+            .identity
+            .clone()
+            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+    };
+    let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
+    let derived = identity
+        .derive_alias(&alias_bytes)
+        .map_err(|e| e.to_string())?;
+    let alias_key = selo_core::alias_signing_key(&derived);
+    let client = selo_client::RelayClient::new(relay_url).map_err(|e| e.to_string())?;
+    let page = client
+        .fetch_inbox(&alias_key, &alias_bytes, 0, 100)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for envelope in &page.envelopes {
+        let payload = identity
+            .open_message(envelope)
+            .map_err(|e| e.to_string())?;
+        let (sender, sender_pub) = match &payload.sender {
+            selo_core::Sender::Key { pubkey, .. } => (format!("key {}", hex_encode(pubkey)), Some(*pubkey)),
+            selo_core::Sender::Domain { domain, key, .. } => {
+                (format!("domain {domain}"), Some(*key))
+            }
+            selo_core::Sender::Bridge { domain, key } => (format!("bridge {domain}"), Some(*key)),
+            selo_core::Sender::Declared { address, .. } => (format!("declared {address}"), None),
+        };
+        let verified = match (envelope.sender_signature, sender_pub) {
+            (Some(sig), Some(pubkey)) => selo_core::verify_sender(
+                &envelope.clear_header,
+                &envelope.ciphertext,
+                &pubkey,
+                &sig,
+            )
+            .is_ok(),
+            _ => false,
+        };
+        out.push(OpenedMessageInfo {
+            subject: payload.subject,
+            text: payload.text,
+            sender,
+            signature_verified: verified,
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 fn session_snapshot(state: State<'_, SessionState>) -> Result<SessionSnapshot, String> {
     let session = state.0.lock().unwrap();
@@ -223,6 +425,9 @@ pub fn run() {
             identity_unlock,
             alias_create,
             grant_issue,
+            relay_register_alias,
+            relay_send,
+            relay_fetch_inbox,
             session_snapshot
         ])
         .run(tauri::generate_context!())

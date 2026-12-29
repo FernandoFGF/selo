@@ -397,6 +397,22 @@ El núcleo criptográfico no se toca durante el spike.
     (T6 bis, T8) y ROADMAP Fase 6B (recepción SMTP temprana como hito).
   - *Hecho cuando:* los apuntes quedan en el proyecto y enlazados. ✅
 
+- [x] **S28 — Fase 4 (rodaja 2): sync HTTP contra `selod`.** (2026-12-29)
+  - [x] `selo-client::sync::RelayClient` (reqwest + rustls, sin proxies de entorno):
+    firma RFC 9421 de cada petición, registro/publicación de política, grants y
+    revocaciones, subida/descarga de blobs, envío con/sin PoW, inbox paginado y
+    long-poll de eventos. Errores tipados con código del relay.
+  - [x] Test de integración HTTP real (TCP loopback contra `selod` en memoria):
+    dos identidades intercambian un sobre con adjunto, el destinatario lo abre y
+    descarga el blob, y tras revocar el envío rebota `grant_revoked`.
+  - [x] Comandos Tauri `relay_register_alias`, `relay_send`, `relay_fetch_inbox` y
+    paneles reales en Compose (enviar vía relay) e Inbox (fetch & open) de la app,
+    con los ejemplos simulados separados y etiquetados. Esquema público del relay
+    configurable (`SELO_PUBLIC_SCHEME` / `X-Forwarded-Proto`) para `@target-uri`.
+  - *Hecho cuando:* la librería cliente habla con `selod` de punta a punta y la app
+    puede enviar/recibir mensajes reales. ✅ Siguiente: keystore del SO + almacén
+    local cifrado en `selo-client`, y eventos SSE desde la app.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -445,4 +461,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S24 | Fase 3 rodaja 6: rate limiting por IP/clave/alias, timeouts, logs JSON sin contenido y `/metrics` con contadores agregados; siguiente: config TOML + imagen Docker `selod` y guía de auto-hospedaje | `24ddf5a` |
 | 2026-12-29 | S25 | Fase 3 cierre: config TOML de `selod`, imagen Docker + servicio en compose, tests de escenarios (caducado/revocado/categoría/firma/replay/oversize) y demo extremo a extremo contra el `selod` de Docker; siguiente: Fase 4 (app integrada) | `ab6a92d` |
 | 2026-12-29 | S26 | Fase 4 rodaja 1: `selo-client` real (identidad/alias/grants/sobre) y comandos IPC Tauri cableados en onboarding/alias/permisos; siguiente: sync HTTP contra `selod` | `3f5a785` |
-| 2026-12-29 | S27 | Notas de revisión externa incorporadas al proyecto (pasarela SMTP como P0, direcciones gateway por servicio, honestidad FS/UX de recuperación, posicionamiento «soberano dentro, compatible fuera»); siguiente: sync HTTP contra `selod` | — |
+| 2026-12-29 | S27 | Notas de revisión externa incorporadas al proyecto (pasarela SMTP como P0, direcciones gateway por servicio, honestidad FS/UX de recuperación, posicionamiento «soberano dentro, compatible fuera»); siguiente: sync HTTP contra `selod` | `0b35b43` |
+| 2026-12-29 | S28 | Fase 4 rodaja 2: sync HTTP en `selo-client` (RFC 9421, registro/grants/blobs/envío/inbox) con test real contra `selod` y paneles reales en la app; siguiente: keystore del SO + almacén local cifrado | — |

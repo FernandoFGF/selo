@@ -53,7 +53,8 @@ tocar** el producto con datos simulados (sin cripto ni red todavía).
 - [x] Scaffold Tauri 2 + React + Vite + TypeScript en `apps/desktop`; Vitest (S13).
 - [ ] IPC tipado (`tauri-specta`); lint/format de UI (comandos IPC reales con
       `selo-client` ✅ S26; `tauri-specta` pendiente).
-- [ ] Diseño visual base: layout, tipografía, modo claro/oscuro, iconografía, ES/EN.
+- [ ] Diseño visual base: layout, tipografía, modo claro/oscuro, iconografía, ES/EN
+      (layout y tema claro/oscuro básicos ✅ S14; sync real con el relay ✅ S28).
 - [x] Pantallas con datos simulados (prototipo S14, sin red ni cripto):
   - [x] Onboarding (crear identidad → proteger → kit de recuperación → primer alias).
   - [x] Bandeja con 4 espacios (Personal, Documentos, Comercial, Cuarentena) y contadores.

@@ -18,6 +18,10 @@ use selo_core::{
     open_envelope, root_public_key, root_seed_from_mnemonic, seal_envelope, sign_sender,
 };
 
+pub mod sync;
+
+pub use sync::{InboxPage, RelayClient, RelayEvent};
+
 /// Errors from client operations.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -30,6 +34,17 @@ pub enum ClientError {
     /// JSON encoding of the identity file failed.
     #[error("identity file encoding failed")]
     Encoding,
+    /// Relay HTTP request failed or returned an error status.
+    #[error("http error {status}: {code}")]
+    Http {
+        /// HTTP status code (0 for transport failures).
+        status: u16,
+        /// Relay error code or transport detail.
+        code: String,
+    },
+    /// Relay response could not be decoded.
+    #[error("invalid relay response")]
+    InvalidResponse,
 }
 
 impl ClientError {
@@ -39,6 +54,8 @@ impl ClientError {
             Self::Core(e) => e.code(),
             Self::InvalidIdentityFile => "invalid_identity_file",
             Self::Encoding => "identity_encoding_failed",
+            Self::Http { .. } => "http_error",
+            Self::InvalidResponse => "invalid_response",
         }
     }
 }
@@ -259,6 +276,21 @@ impl Identity {
             relay,
             label,
             &key,
+        )?)
+    }
+
+    /// Builds a signed revocation for one of this identity's grants.
+    pub fn issue_revocation(
+        &self,
+        alias_id: &[u8; 16],
+        grant_id: [u8; 32],
+        revoked_at: u64,
+        reason: Option<String>,
+    ) -> Result<selo_core::Revocation> {
+        let derived = self.derive_alias(alias_id)?;
+        let key = alias_signing_key(&derived);
+        Ok(selo_core::Revocation::signed(
+            &key, *alias_id, grant_id, revoked_at, reason,
         )?)
     }
 

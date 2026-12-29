@@ -131,6 +131,9 @@ impl MetricsState {
 pub struct AppState {
     /// This relay's authoritative domain.
     pub domain: String,
+    /// Public scheme used to reconstruct `@target-uri` for signature
+    /// verification when no forwarded proto is present (default `https`).
+    pub scheme: String,
     aliases: Arc<RwLock<HashMap<[u8; 16], StoredAlias>>>,
     blobs: Arc<RwLock<HashMap<[u8; 32], StoredBlob>>>,
     nonces: Arc<Mutex<HashMap<(String, String), u64>>>,
@@ -147,6 +150,7 @@ impl AppState {
     pub fn new(domain: impl Into<String>) -> Self {
         Self {
             domain: domain.into(),
+            scheme: "https".to_owned(),
             aliases: Arc::new(RwLock::new(HashMap::new())),
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),
@@ -199,6 +203,7 @@ impl AppState {
         run_migrations(&pool).await?;
         let state = Self {
             domain: domain.into(),
+            scheme: "https".to_owned(),
             aliases: Arc::new(RwLock::new(HashMap::new())),
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),

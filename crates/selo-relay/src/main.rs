@@ -45,6 +45,9 @@ async fn main() {
     if let Some(ttl) = config.ttl_secs {
         state.set_ttl_secs(ttl);
     }
+    if let Ok(scheme) = std::env::var("SELO_PUBLIC_SCHEME") {
+        state.scheme = scheme;
+    }
     if let Some(s3) = &config.s3
         && let Some(endpoint) = &s3.endpoint
     {

@@ -167,7 +167,15 @@ pub fn verify_request(
         return Err(unauthorized());
     }
 
-    let scheme = uri.scheme_str().unwrap_or("https");
+    // @target-uri scheme: forwarded proto (TLS terminator) wins, then the
+    // request URI's own scheme, then the relay's configured public scheme.
+    let forwarded_proto = header_str(headers, "x-forwarded-proto")
+        .and_then(|v| v.split(',').next().map(|s| s.trim().to_owned()))
+        .filter(|s| !s.is_empty());
+    let scheme_owned: String = forwarded_proto
+        .or_else(|| uri.scheme_str().map(str::to_owned))
+        .unwrap_or_else(|| state.scheme.clone());
+    let scheme = scheme_owned.as_str();
     let host = header_str(headers, "host")
         .or_else(|| uri.host().map(str::to_owned))
         .unwrap_or_else(|| state.domain.clone());
