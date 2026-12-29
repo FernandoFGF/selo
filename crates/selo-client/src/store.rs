@@ -59,6 +59,12 @@ pub struct MessageRecord {
     pub attachment_name: Option<String>,
     /// Decrypted attachment bytes, if any.
     pub attachment_data: Option<Vec<u8>>,
+    /// Local classification space (Personal/Documents/Commercial/Quarantine).
+    pub space: String,
+    /// Envelope kind (`message` / `contact_request`).
+    pub kind: String,
+    /// Whether the sender signature verified when opened.
+    pub signature_verified: bool,
 }
 
 fn store_err(e: rusqlite::Error) -> ClientError {
@@ -106,7 +112,10 @@ impl LocalStore {
                  subject TEXT NOT NULL,
                  text TEXT NOT NULL,
                  attachment_name TEXT,
-                 attachment_data BLOB
+                 attachment_data BLOB,
+                 space TEXT NOT NULL DEFAULT '',
+                 kind TEXT NOT NULL DEFAULT '',
+                 signature_verified INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS revocations (
                  grant_id BLOB PRIMARY KEY,
@@ -115,6 +124,33 @@ impl LocalStore {
              );",
         )
         .map_err(store_err)?;
+        // Migrate pre-existing stores: add classification columns if absent.
+        let existing_columns: HashSet<String> = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(messages)")
+                .map_err(store_err)?;
+            let names = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(store_err)?;
+            let mut set = HashSet::new();
+            for name in names {
+                set.insert(name.map_err(store_err)?);
+            }
+            set
+        };
+        for (column, definition) in [
+            ("space", "TEXT NOT NULL DEFAULT ''"),
+            ("kind", "TEXT NOT NULL DEFAULT ''"),
+            ("signature_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !existing_columns.contains(column) {
+                conn.execute(
+                    &format!("ALTER TABLE messages ADD COLUMN {column} {definition}"),
+                    [],
+                )
+                .map_err(store_err)?;
+            }
+        }
         Ok(Self { conn })
     }
 
@@ -253,8 +289,9 @@ impl LocalStore {
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO messages \
-                 (message_id, alias_id, sender, subject, text, attachment_name, attachment_data) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (message_id, alias_id, sender, subject, text, attachment_name, attachment_data, \
+                  space, kind, signature_verified) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     record.message_id.as_slice(),
                     record.alias_id.as_slice(),
@@ -263,6 +300,9 @@ impl LocalStore {
                     record.text,
                     record.attachment_name,
                     record.attachment_data,
+                    record.space,
+                    record.kind,
+                    record.signature_verified as i64,
                 ],
             )
             .map_err(store_err)?;
@@ -310,7 +350,8 @@ impl LocalStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT message_id, sender, subject, text, attachment_name, attachment_data \
+                "SELECT message_id, sender, subject, text, attachment_name, attachment_data, \
+                        space, kind, signature_verified \
                  FROM messages WHERE alias_id = ?1 ORDER BY rowid",
             )
             .map_err(store_err)?;
@@ -323,13 +364,25 @@ impl LocalStore {
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<Vec<u8>>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(8)?,
                 ))
             })
             .map_err(store_err)?;
         let mut out = Vec::new();
         for row in rows {
-            let (message_id, sender, subject, text, attachment_name, attachment_data) =
-                row.map_err(store_err)?;
+            let (
+                message_id,
+                sender,
+                subject,
+                text,
+                attachment_name,
+                attachment_data,
+                space,
+                kind,
+                verified,
+            ) = row.map_err(store_err)?;
             out.push(MessageRecord {
                 message_id: message_id
                     .try_into()
@@ -340,6 +393,9 @@ impl LocalStore {
                 text,
                 attachment_name,
                 attachment_data,
+                space,
+                kind,
+                signature_verified: verified != 0,
             });
         }
         Ok(out)
@@ -380,6 +436,9 @@ mod tests {
                     text: "body".to_owned(),
                     attachment_name: Some("n.txt".to_owned()),
                     attachment_data: Some(b"data".to_vec()),
+                    space: "Documents".to_owned(),
+                    kind: "message".to_owned(),
+                    signature_verified: true,
                 })
                 .unwrap();
             assert_eq!(store.list_aliases().unwrap(), vec![record.clone()]);

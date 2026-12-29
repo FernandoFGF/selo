@@ -572,6 +572,26 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* registrar un alias desde la app no devuelve 401 y un
     alias se puede eliminar. ✅ Siguiente: SSE en la app.
 
+- [x] **S39 — Fase 4 (rodaja 13): bandeja típica por buzones + redactar normal.** (2026-12-29)
+  - [x] Al entrar, la primera pantalla es el **Inbox general** (suma de todos
+    los alias), con los buzones en la barra lateral: Inbox (all), uno por
+    alias (Shopping, Documents, Importante… con su dirección y contador) y
+    Quarantine. Cada mensaje lleva insignia de alias y de espacio.
+  - [x] Botón **Compose** arriba en la barra lateral y redactar típico:
+    De (tu alias) / Para alias / Permiso (automático si existe) / Asunto /
+    Mensaje; las claves manuales quedan tras «Advanced». Enviar a un alias
+    propio ya no exige pegar hex: usa tu propio dispositivo.
+  - [x] Crear alias en un clic desde la barra lateral (`+ Add`); eliminar
+    alias desde Aliases o desde la cabecera del buzón con confirmación en
+    dos pasos **en la interfaz** (el `window.confirm` anterior no se mostraba
+    en la webview y el borrado parecía no funcionar). El borrado siempre
+    limpia el dispositivo y avisa si el relay no pudo borrar su copia.
+  - [x] Los mensajes abiertos se persisten con alias/espacio/tipo/verificado
+    (columnas nuevas con migración) y el snapshot inicial los carga, así el
+    Inbox general se ve al abrir sin re-descargar.
+  - *Hecho cuando:* la app abre en tu bandeja con tus buzones, redactas como
+    en cualquier cliente y crear/eliminar alias es inmediato. ✅ Siguiente: SSE.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -631,4 +651,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S35 | Fase 4 rodaja 9: corrección de S34 — altura sí, anchura no: ventana 800×920 y tarjeta de acceso estrecha (520px); siguiente: SSE en la app y bandeja persistente | `4768678` |
 | 2026-12-29 | S36 | Fase 4 rodaja 10: URL de relay loopback normalizada a http (cliente + UI, error de conexión claro), avisos con ✕ y caducidad de 6 s, y ajustes (relay/tema/idioma) persistidos en `settings.json` de la app además de localStorage; siguiente: SSE en la app y bandeja persistente | `45b1cb5` |
 | 2026-12-29 | S37 | Fase 4 rodaja 11: la sesión guardada sobrevive de verdad — respaldo privado (0600) en app-data para el keystore (las recompilaciones dev anulaban los ítems del Keychain por cambio de identidad ad-hoc) y guardado de `settings.json` también al cargar; siguiente: SSE en la app y bandeja persistente | `07de3eb` |
-| 2026-12-29 | S38 | Fase 4 rodaja 12: fuera el 401 al registrar (esquema por defecto del relay `http`, compose/demo coherentes, tests TLS explícitos) y borrado de alias de punta a punta (DELETE firmado, cliente, almacén local, botón Delete con confirmación); demo E2E contra Docker reconstruido en verde; siguiente: SSE en la app | — |
+| 2026-12-29 | S38 | Fase 4 rodaja 12: fuera el 401 al registrar (esquema por defecto del relay `http`, compose/demo coherentes, tests TLS explícitos) y borrado de alias de punta a punta (DELETE firmado, cliente, almacén local, botón Delete con confirmación); demo E2E contra Docker reconstruido en verde; siguiente: SSE en la app | `64b7168` |
+| 2026-12-29 | S39 | Fase 4 rodaja 13: bandeja típica — Inbox general persistente con buzones por alias en la barra lateral (+Quarantine), botón Compose con UI clásica (De/Para/Permiso/Asunto/Mensaje, claves tras Avanzado), alta de alias en un clic y borrado con confirmación en interfaz (el confirm nativo no funcionaba en la webview); siguiente: SSE en la app | — |

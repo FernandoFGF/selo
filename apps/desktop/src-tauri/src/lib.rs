@@ -91,6 +91,7 @@ struct SessionSnapshot {
     has_identity: bool,
     aliases: Vec<AliasInfo>,
     grants: Vec<GrantInfo>,
+    messages: Vec<OpenedMessageInfo>,
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -367,6 +368,7 @@ struct OpenedMessageInfo {
     signature_verified: bool,
     space: String,
     kind: String,
+    alias_id: String,
 }
 
 fn hex_fixed32(text: &str) -> Result<[u8; 32], String> {
@@ -435,20 +437,31 @@ async fn alias_delete(
     alias_id: String,
     relay_url: String,
     state: State<'_, SessionState>,
-) -> Result<(), String> {
+) -> Result<String, String> {
+    let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
+    // Deleting an alias always removes it on this device. The relay copy
+    // is deleted too when we can prove ownership; if the relay refuses
+    // (e.g. it was registered under an older account) or is unreachable,
+    // the local deletion stands and the caller is told why.
     let identity = {
         let session = state.0.lock().unwrap();
         cloned_active_identity(&session)
-            .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?
     };
-    let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
-    // Remote first: if the relay refuses (not ours, unreachable), keep the
-    // local copy so nothing is lost silently. 404 counts as already gone.
-    let client = selo_client::RelayClient::new(relay_url).map_err(|e| e.to_string())?;
-    client
-        .delete_alias(&identity, &alias_bytes)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut warning = String::new();
+    if let Some(identity) = identity {
+        match selo_client::RelayClient::new(relay_url) {
+            Ok(client) => {
+                if let Err(e) = client.delete_alias(&identity, &alias_bytes).await {
+                    warning = format!(
+                        "Removed on this device, but the relay copy could not be deleted ({e})."
+                    );
+                }
+            }
+            Err(e) => {
+                warning = format!("Removed on this device, but the relay could not be reached ({e}).");
+            }
+        }
+    }
     let mut session = state.0.lock().unwrap();
     if let Some(prov) = &session.provisioned {
         prov.store
@@ -457,7 +470,7 @@ async fn alias_delete(
     }
     session.aliases.retain(|a| a.alias_id != alias_id);
     session.grants.retain(|g| g.alias_id != alias_id);
-    Ok(())
+    Ok(warning)
 }
 
 #[tauri::command]
@@ -589,20 +602,6 @@ async fn relay_fetch_inbox(
             }
             None => (None, None),
         };
-        {
-            let session = state.0.lock().unwrap();
-            if let Some(prov) = &session.provisioned {
-                let _ = prov.store.put_message(&selo_client::MessageRecord {
-                    message_id: envelope.clear_header.message_id,
-                    alias_id: alias_bytes,
-                    sender: sender.clone(),
-                    subject: payload.subject.clone(),
-                    text: payload.text.clone(),
-                    attachment_name,
-                    attachment_data,
-                });
-            }
-        }
         let space = match envelope.clear_header.kind {
             selo_core::MessageKind::ContactRequest => "Quarantine".to_string(),
             selo_core::MessageKind::Message => {
@@ -644,13 +643,32 @@ async fn relay_fetch_inbox(
                 }
             }
         };
+        let kind = envelope.clear_header.kind.as_str().to_owned();
+        {
+            let session = state.0.lock().unwrap();
+            if let Some(prov) = &session.provisioned {
+                let _ = prov.store.put_message(&selo_client::MessageRecord {
+                    message_id: envelope.clear_header.message_id,
+                    alias_id: alias_bytes,
+                    sender: sender.clone(),
+                    subject: payload.subject.clone(),
+                    text: payload.text.clone(),
+                    attachment_name,
+                    attachment_data,
+                    space: space.clone(),
+                    kind: kind.clone(),
+                    signature_verified: verified,
+                });
+            }
+        }
         out.push(OpenedMessageInfo {
             subject: payload.subject,
             text: payload.text,
             sender,
             signature_verified: verified,
             space,
-            kind: envelope.clear_header.kind.as_str().to_owned(),
+            kind,
+            alias_id: encode_alias_id(&alias_bytes),
         });
     }
     Ok(out)
@@ -762,16 +780,36 @@ fn session_snapshot(state: State<'_, SessionState>) -> Result<SessionSnapshot, S
                 revoked: revoked_ids.contains(&r.grant_id),
             })
             .collect();
+        let mut messages = Vec::new();
+        for alias in prov.store.list_aliases().map_err(|e| e.to_string())? {
+            for record in prov
+                .store
+                .list_messages(&alias.alias_id)
+                .map_err(|e| e.to_string())?
+            {
+                messages.push(OpenedMessageInfo {
+                    subject: record.subject,
+                    text: record.text,
+                    sender: record.sender,
+                    signature_verified: record.signature_verified,
+                    space: record.space,
+                    kind: record.kind,
+                    alias_id: encode_alias_id(&record.alias_id),
+                });
+            }
+        }
         return Ok(SessionSnapshot {
             has_identity: true,
             aliases,
             grants,
+            messages,
         });
     }
     Ok(SessionSnapshot {
         has_identity: session.identity.is_some(),
         aliases: session.aliases.clone(),
         grants: session.grants.clone(),
+        messages: Vec::new(),
     })
 }
 

@@ -378,3 +378,80 @@ button.link {
 .user-menu code {
   word-break: break-all;
 }
+
+/* Mailbox folders + quick compose/create in the sidebar */
+.compose-btn {
+  width: 100%;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 11px 14px;
+  margin: 6px 0 14px;
+  background: #2e6b8f;
+  border-color: #2e6b8f;
+}
+
+.folder-head {
+  margin: 14px 8px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.folder-label {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.folder-count {
+  float: right;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.sidebar .nav.active .folder-count {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.sidebar-create {
+  display: flex;
+  gap: 6px;
+  margin: 10px 4px 2px;
+}
+
+.sidebar-create input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.12);
+  border-color: transparent;
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.sidebar-create input::placeholder {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.sidebar-create button {
+  flex: none;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: transparent;
+  color: #fff;
+}
+
+.compose-form {
+  max-width: 640px;
+}
+
+.compose-form textarea {
+  min-height: 140px;
+}

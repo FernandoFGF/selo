@@ -31,11 +31,8 @@ type View =
   | "settings";
 
 const NAV: { key: View; label: string }[] = [
-  { key: "inbox", label: "Inbox" },
-  { key: "compose", label: "Compose" },
   { key: "aliases", label: "Aliases" },
   { key: "grants", label: "Permissions" },
-  { key: "quarantine", label: "Quarantine" },
   { key: "settings", label: "Settings" },
 ];
 
@@ -104,6 +101,13 @@ function App() {
   const [relayText, setRelayText] = useState("");
   const [realInbox, setRealInbox] = useState<OpenedMessageInfo[]>([]);
   const [selected, setSelected] = useState<OpenedMessageInfo | null>(null);
+  // Mailbox selection: "all" (general inbox) or one alias_id (its mailbox).
+  const [selectedMailbox, setSelectedMailbox] = useState("all");
+  const [sidebarAliasLabel, setSidebarAliasLabel] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState("");
+  const [composeToAlias, setComposeToAlias] = useState("");
+  const [composeGrantId, setComposeGrantId] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
   // Guards settings persistence until the saved settings have been loaded,
   // so initial defaults never overwrite the stored ones.
   const settingsReady = useRef(false);
@@ -161,6 +165,7 @@ function App() {
           const fresh = await sessionSnapshot();
           setRealAliases(fresh.aliases);
           setRealGrants(fresh.grants);
+          setRealInbox(fresh.messages);
           if (fresh.aliases.length > 0) {
             setRelayAliasId((prev) => prev || fresh.aliases[0].alias_id);
           }
@@ -202,8 +207,11 @@ function App() {
       setIdentityInfo(null);
       setUserMenuOpen(false);
       setView("inbox");
+      setSelectedMailbox("all");
+      setPendingDeleteId("");
       setRealAliases([]);
       setRealGrants([]);
+      setRealInbox([]);
       setSelected(null);
       setBackendError("");
       setNotice("Session closed on this device. Your recovery words can restore this account anywhere.");
@@ -232,13 +240,15 @@ function App() {
     setNotice("Recovery words hidden. Keep your offline copy safe — they are only needed to restore this account on another device or after losing this session.");
   }
 
-  async function handleRealAlias() {
+  async function handleRealAlias(labelOverride?: string) {
     try {
-      const alias = await aliasCreate(realAliasLabel || "Alias");
+      const alias = await aliasCreate((labelOverride ?? realAliasLabel).trim() || "Alias");
       setRealAliases((prev) => [...prev, alias]);
       setGrantAliasId(alias.alias_id);
       setRelayAliasId(alias.alias_id);
+      setComposeToAlias(alias.alias_id);
       setBackendError("");
+      setNotice(`Mailbox created: ${alias.address}`);
     } catch (e) {
       setBackendError(String(e));
     }
@@ -276,52 +286,90 @@ function App() {
     }
   }
 
+  // Two-step inline confirmation (window.confirm is unreliable in the
+  // Tauri webview): first click arms the confirmation, second deletes.
   async function handleDeleteAlias(alias: AliasInfo) {
-    if (
-      !window.confirm(
-        `Delete ${alias.address}? This removes the alias from this device and from the relay.`,
-      )
-    ) {
+    if (pendingDeleteId !== alias.alias_id) {
+      setPendingDeleteId(alias.alias_id);
       return;
     }
+    setPendingDeleteId("");
     try {
-      await aliasDelete(alias.alias_id, relayUrl);
+      const warning = await aliasDelete(alias.alias_id, relayUrl);
       setRealAliases((prev) => prev.filter((a) => a.alias_id !== alias.alias_id));
       setRealGrants((prev) => prev.filter((g) => g.alias_id !== alias.alias_id));
+      setRealInbox((prev) => prev.filter((m) => m.alias_id !== alias.alias_id));
       setRelayAliasId((prev) => (prev === alias.alias_id ? "" : prev));
       setGrantAliasId((prev) => (prev === alias.alias_id ? "" : prev));
+      setComposeToAlias((prev) => (prev === alias.alias_id ? "" : prev));
+      setSelectedMailbox((prev) => (prev === alias.alias_id ? "all" : prev));
       setBackendError("");
-      setNotice("Alias deleted (real, device + relay).");
+      setNotice(warning || "Alias deleted (device + relay).");
     } catch (e) {
       setBackendError(String(e));
     }
   }
 
   async function handleRelaySend() {
+    const toAlias = showAdvanced && relayAliasId ? relayAliasId : composeToAlias || relayAliasId;
+    const grantId = showAdvanced && relayGrantId ? relayGrantId : composeGrantId || relayGrantId;
+    const toDeviceId = relayToDeviceId || identityInfo?.device_id || "";
+    const toEncPub = relayToEncPub || identityInfo?.device_enc_pub || "";
+    if (!toAlias) {
+      setBackendError("Choose a recipient alias first (create one in Aliases).");
+      return;
+    }
+    if (!grantId) {
+      setBackendError(
+        "No permission for this alias yet. Issue one in Permissions (to your own sign pub for a self-test).",
+      );
+      return;
+    }
     try {
       const space = await relaySend({
-        aliasId: relayAliasId,
-        grantId: relayGrantId,
+        aliasId: toAlias,
+        grantId,
         relayUrl,
-        toDeviceId: relayToDeviceId,
-        toEncPub: relayToEncPub,
+        toDeviceId,
+        toEncPub,
         subject: relaySubject,
         text: relayText,
       });
       setBackendError("");
       setNotice(`Delivered via relay (real) into space: ${space}`);
+      setView("inbox");
+      setSelectedMailbox("all");
     } catch (e) {
       setBackendError(String(e));
     }
   }
 
-  async function handleRelayFetchInbox() {
-    try {
-      const messages = await relayFetchInbox(relayAliasId, relayUrl);
-      setRealInbox(messages);
+  // Fetches one mailbox ("all" = every alias) and merges the opened
+  // messages into the general inbox, replacing that mailbox's slice.
+  async function handleFetchMailbox(target: string) {
+    const targets = target === "all" ? realAliases.map((a) => a.alias_id) : [target];
+    if (targets.length === 0) {
+      setBackendError("Create an alias first, then fetch its mailbox.");
+      return;
+    }
+    let firstError = "";
+    const fetched: OpenedMessageInfo[] = [];
+    for (const id of targets) {
+      try {
+        fetched.push(...(await relayFetchInbox(id, relayUrl)));
+      } catch (e) {
+        if (!firstError) firstError = String(e);
+      }
+    }
+    setRealInbox((prev) => {
+      const rest =
+        target === "all" ? [] : prev.filter((m) => m.alias_id !== target);
+      return [...rest, ...fetched];
+    });
+    if (firstError) {
+      setBackendError(firstError);
+    } else {
       setBackendError("");
-    } catch (e) {
-      setBackendError(String(e));
     }
   }
 
@@ -344,6 +392,20 @@ function App() {
   }
 
   const quarantineMessages = realInbox.filter((m) => m.space === "Quarantine");
+  const mailboxMessages =
+    selectedMailbox === "all"
+      ? realInbox
+      : realInbox.filter((m) => m.alias_id === selectedMailbox);
+  const selectedAlias = realAliases.find((a) => a.alias_id === selectedMailbox);
+  function labelFor(aliasId: string): string {
+    return realAliases.find((a) => a.alias_id === aliasId)?.label ?? "Alias";
+  }
+  const composeGrantCandidates = realGrants.filter(
+    (g) => g.alias_id === (composeToAlias || relayAliasId) && !g.revoked,
+  );
+  const composeGrant =
+    composeGrantCandidates.find((g) => g.grant_id === composeGrantId) ??
+    composeGrantCandidates[0];
 
   // Access gate: on launch we first look for a saved session in the OS
   // keystore. Saved account -> straight into the app. No saved account (or
@@ -435,7 +497,86 @@ function App() {
       <aside className="sidebar">
         <h1>SELO</h1>
         <p className="sidebar-sub">Real local identity &amp; relay sync</p>
-        <nav>
+        <button
+          type="button"
+          className="compose-btn"
+          onClick={() => setView("compose")}
+        >
+          ✎ Compose
+        </button>
+        <div className="folder-head">Mailboxes</div>
+        <nav aria-label="Mailboxes">
+          <button
+            type="button"
+            className={
+              view === "inbox" && selectedMailbox === "all" ? "nav active" : "nav"
+            }
+            aria-current={
+              view === "inbox" && selectedMailbox === "all" ? "page" : undefined
+            }
+            onClick={() => {
+              setSelectedMailbox("all");
+              setView("inbox");
+            }}
+          >
+            Inbox (all)
+            {realInbox.length > 0 ? (
+              <span className="folder-count">{realInbox.length}</span>
+            ) : (
+              ""
+            )}
+          </button>
+          {realAliases.map((a) => {
+            const count = realInbox.filter((m) => m.alias_id === a.alias_id).length;
+            const active = view === "inbox" && selectedMailbox === a.alias_id;
+            return (
+              <button
+                key={a.alias_id}
+                type="button"
+                className={active ? "nav active" : "nav"}
+                aria-current={active ? "page" : undefined}
+                onClick={() => {
+                  setSelectedMailbox(a.alias_id);
+                  setView("inbox");
+                }}
+              >
+                <span className="folder-label">{a.label}</span>
+                {count > 0 ? <span className="folder-count">{count}</span> : ""}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={view === "quarantine" ? "nav active" : "nav"}
+            aria-current={view === "quarantine" ? "page" : undefined}
+            onClick={() => setView("quarantine")}
+          >
+            Quarantine
+            {quarantineMessages.length > 0 ? (
+              <span className="folder-count">{quarantineMessages.length}</span>
+            ) : (
+              ""
+            )}
+          </button>
+        </nav>
+        <form
+          className="sidebar-create"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleRealAlias(sidebarAliasLabel);
+            setSidebarAliasLabel("");
+          }}
+        >
+          <input
+            value={sidebarAliasLabel}
+            onChange={(e) => setSidebarAliasLabel(e.currentTarget.value)}
+            placeholder="New mailbox, e.g. Shopping"
+            aria-label="New mailbox label"
+          />
+          <button type="submit">+ Add</button>
+        </form>
+        <div className="folder-head">Manage</div>
+        <nav aria-label="Manage">
           {NAV.map((item) => (
             <button
               key={item.key}
@@ -445,9 +586,6 @@ function App() {
               onClick={() => setView(item.key)}
             >
               {item.label}
-              {item.key === "quarantine" && quarantineMessages.length > 0
-                ? ` (${quarantineMessages.length})`
-                : ""}
             </button>
           ))}
         </nav>
@@ -499,49 +637,65 @@ function App() {
 
         {view === "inbox" && (
           <section>
-            <h2>Inbox</h2>
-            <div className="card">
-              <h3>Relay inbox (real)</h3>
-              <p>
-                Relay: <code>{relayUrl}</code> (change it in Settings)
-              </p>
-              <div className="form inline">
-                <input
-                  value={relayAliasId}
-                  onChange={(e) => setRelayAliasId(e.currentTarget.value)}
-                  placeholder="Alias id (base32, before the @)"
-                />
-                <button type="button" onClick={() => void handleRelayFetchInbox()}>
-                  Fetch &amp; open
-                </button>
-              </div>
-              {realInbox.length === 0 ? (
-                <p>
-                  No real messages fetched yet. Order: create your account
-                  (access screen) → create alias (Aliases) → register it on
-                  the relay → issue a permission to the sender → Compose
-                  (send) → Fetch &amp; open here.
-                </p>
-              ) : (
-                <ul className="list">
-                  {realInbox.map((m, i) => (
-                    <li key={i}>
-                      <button type="button" className="row-card" onClick={() => openMessage(m)}>
-                        <span>
-                          <strong>{m.sender}</strong>{" "}
-                          <span className="badge">{m.space}</span>{" "}
-                          {m.signature_verified ? "✓ verified" : "(unverified)"}
-                          <br />
-                          <span className="subject">{m.subject}</span>
-                          <br />
-                          <span className="preview">{m.text.slice(0, 70)}</span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+            <h2>{selectedMailbox === "all" ? "Inbox" : (selectedAlias?.label ?? "Mailbox")}</h2>
+            <p className="preview">
+              {selectedMailbox === "all"
+                ? `${realAliases.length} mailboxes · ${mailboxMessages.length} messages · relay ${relayUrl}`
+                : `${selectedAlias?.address ?? ""} · ${mailboxMessages.length} messages`}
+            </p>
+            <div className="actions">
+              <button
+                type="button"
+                onClick={() => void handleFetchMailbox(selectedMailbox)}
+              >
+                {selectedMailbox === "all" ? "Fetch all mailboxes" : "Fetch & open"}
+              </button>
+              {selectedAlias &&
+                (pendingDeleteId === selectedAlias.alias_id ? (
+                  <>
+                    <span>Delete this alias everywhere?</span>
+                    <button type="button" onClick={() => void handleDeleteAlias(selectedAlias)}>
+                      Yes, delete
+                    </button>
+                    <button type="button" onClick={() => setPendingDeleteId("")}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => void handleDeleteAlias(selectedAlias)}>
+                    Delete alias
+                  </button>
+                ))}
             </div>
+            {mailboxMessages.length === 0 ? (
+              <div className="card">
+                <p>
+                  No messages here yet. Order: create an alias (left sidebar
+                  or Aliases) → Register on relay (Aliases) → issue a
+                  permission to the sender (Permissions) → Compose (send) →
+                  Fetch here.
+                </p>
+              </div>
+            ) : (
+              <ul className="list">
+                {mailboxMessages.map((m, i) => (
+                  <li key={i}>
+                    <button type="button" className="row-card" onClick={() => openMessage(m)}>
+                      <span>
+                        <strong>{m.sender}</strong>{" "}
+                        <span className="badge">{labelFor(m.alias_id)}</span>{" "}
+                        <span className="badge">{m.space}</span>{" "}
+                        {m.signature_verified ? "✓ verified" : "(unverified)"}
+                        <br />
+                        <span className="subject">{m.subject}</span>
+                        <br />
+                        <span className="preview">{m.text.slice(0, 70)}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
 
@@ -553,6 +707,7 @@ function App() {
             <h2>{selected.subject}</h2>
             <p>
               <strong>{selected.sender}</strong>{" "}
+              <span className="badge">{labelFor(selected.alias_id)}</span>{" "}
               <span className="badge">{selected.space}</span>{" "}
               {selected.signature_verified ? "✓ signature verified" : "(unverified)"}
             </p>
@@ -562,64 +717,122 @@ function App() {
 
         {view === "compose" && (
           <section>
-            <h2>Compose</h2>
-            <div className="card">
-              <h3>Send via relay (real)</h3>
-              <p>
-                Relay: <code>{relayUrl}</code>. Seal + submit runs in Rust
-                (`selo-client` sync). For a self-test use your own device id /
-                enc pub from your account menu (top-right) as the recipient,
-                and a grant you issued to your own sign pub.
-              </p>
-              <div className="form">
-                <label>
-                  Recipient alias id
-                  <input
-                    value={relayAliasId}
-                    onChange={(e) => setRelayAliasId(e.currentTarget.value)}
-                  />
-                </label>
-                <label>
-                  Grant id (hex)
-                  <input
-                    value={relayGrantId}
-                    onChange={(e) => setRelayGrantId(e.currentTarget.value)}
-                  />
-                </label>
-                <label>
-                  Recipient device id (hex)
-                  <input
-                    value={relayToDeviceId}
-                    onChange={(e) => setRelayToDeviceId(e.currentTarget.value)}
-                  />
-                </label>
-                <label>
-                  Recipient enc pub (hex)
-                  <input
-                    value={relayToEncPub}
-                    onChange={(e) => setRelayToEncPub(e.currentTarget.value)}
-                  />
-                </label>
-                <label>
-                  Subject
-                  <input
-                    value={relaySubject}
-                    onChange={(e) => setRelaySubject(e.currentTarget.value)}
-                  />
-                </label>
-                <label>
-                  Message
-                  <textarea
-                    rows={4}
-                    value={relayText}
-                    onChange={(e) => setRelayText(e.currentTarget.value)}
-                  />
-                </label>
-                <button type="button" onClick={() => void handleRelaySend()}>
-                  Seal &amp; send via relay
-                </button>
-              </div>
-            </div>
+            <h2>New message</h2>
+            <form
+              className="form compose-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleRelaySend();
+              }}
+            >
+              <label>
+                From (your alias)
+                <select
+                  value={relayAliasId}
+                  onChange={(e) => setRelayAliasId(e.currentTarget.value)}
+                >
+                  {realAliases.length === 0 && <option value="">No aliases yet</option>}
+                  {realAliases.map((a) => (
+                    <option key={a.alias_id} value={a.alias_id}>
+                      {a.label} — {a.address}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                To (recipient alias)
+                <select
+                  value={composeToAlias || relayAliasId}
+                  onChange={(e) => {
+                    setComposeToAlias(e.currentTarget.value);
+                    setRelayAliasId(e.currentTarget.value);
+                  }}
+                >
+                  {realAliases.length === 0 && <option value="">No aliases yet</option>}
+                  {realAliases.map((a) => (
+                    <option key={a.alias_id} value={a.alias_id}>
+                      {a.label} — {a.address}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Permission
+                <select
+                  value={composeGrant?.grant_id ?? ""}
+                  onChange={(e) => setComposeGrantId(e.currentTarget.value)}
+                >
+                  {composeGrantCandidates.length === 0 && (
+                    <option value="">No permission yet for this alias</option>
+                  )}
+                  {composeGrantCandidates.map((g) => (
+                    <option key={g.grant_id} value={g.grant_id}>
+                      {g.category} → {g.grantee.slice(0, 16)}…
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Subject
+                <input
+                  value={relaySubject}
+                  onChange={(e) => setRelaySubject(e.currentTarget.value)}
+                />
+              </label>
+              <label>
+                Message
+                <textarea
+                  rows={7}
+                  value={relayText}
+                  onChange={(e) => setRelayText(e.currentTarget.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="link"
+                onClick={() => setShowAdvanced((v) => !v)}
+              >
+                {showAdvanced ? "Hide advanced (manual keys)" : "Advanced (manual keys)"}
+              </button>
+              {showAdvanced && (
+                <>
+                  <label>
+                    Recipient alias id
+                    <input
+                      value={relayAliasId}
+                      onChange={(e) => setRelayAliasId(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label>
+                    Grant id (hex)
+                    <input
+                      value={relayGrantId}
+                      onChange={(e) => setRelayGrantId(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label>
+                    Recipient device id (hex, blank = your own)
+                    <input
+                      value={relayToDeviceId}
+                      onChange={(e) => setRelayToDeviceId(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label>
+                    Recipient enc pub (hex, blank = your own)
+                    <input
+                      value={relayToEncPub}
+                      onChange={(e) => setRelayToEncPub(e.currentTarget.value)}
+                    />
+                  </label>
+                </>
+              )}
+              <button type="submit">Send</button>
+            </form>
+            <p className="preview">
+              Self-test: your own alias + a permission issued to your own
+              sign pub (your account menu, top-right) sends a sealed copy to
+              yourself. Then fetch it in the Inbox. Relay: <code>{relayUrl}</code>
+            </p>
           </section>
         )}
 
@@ -669,9 +882,21 @@ function App() {
                       >
                         Copy address
                       </button>{" "}
-                      <button type="button" onClick={() => void handleDeleteAlias(a)}>
-                        Delete
-                      </button>
+                      {pendingDeleteId === a.alias_id ? (
+                        <>
+                          <span>Delete everywhere?</span>{" "}
+                          <button type="button" onClick={() => void handleDeleteAlias(a)}>
+                            Yes, delete
+                          </button>{" "}
+                          <button type="button" onClick={() => setPendingDeleteId("")}>
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" onClick={() => void handleDeleteAlias(a)}>
+                          Delete
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -767,7 +992,7 @@ function App() {
               Contact requests and unprivileged mail land here first. Fetch
               the relay inbox to see what arrived (classified locally).
             </p>
-            <button type="button" onClick={() => void handleRelayFetchInbox()}>
+            <button type="button" onClick={() => void handleFetchMailbox("all")}>
               Fetch from relay
             </button>
             {quarantineMessages.length === 0 ? (

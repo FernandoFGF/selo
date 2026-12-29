@@ -28,6 +28,7 @@ export interface SessionSnapshot {
   has_identity: boolean;
   aliases: AliasInfo[];
   grants: GrantInfo[];
+  messages: OpenedMessageInfo[];
 }
 
 export function identityCreate(passphrase: string): Promise<IdentityInfo> {
@@ -108,6 +109,7 @@ export interface OpenedMessageInfo {
   signature_verified: boolean;
   space: string;
   kind: string;
+  alias_id: string;
 }
 
 export function relayRevokeGrant(
@@ -122,8 +124,8 @@ export function relayRevokeGrant(
   });
 }
 
-export function aliasDelete(aliasId: string, relayUrl: string): Promise<void> {
-  return invoke<void>("alias_delete", { aliasId, relayUrl });
+export function aliasDelete(aliasId: string, relayUrl: string): Promise<string> {
+  return invoke<string>("alias_delete", { aliasId, relayUrl });
 }
 
 export function relayRegisterAlias(
