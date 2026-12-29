@@ -57,7 +57,8 @@
   por permiso; caducidad corta renovable; revocación inmediata; filtrado local en el
   cliente; detección de uso anómalo por el relay.
 - **Residual:** si la clave de la marca se compromete, el atacante puede enviar hasta el
-  cupo. Se mitiga con cupos bajos, reportes y revocación rápida.
+  cupo. Se mitiga con cupos bajos, reportes y revocación rápida. Revocar impide entregas
+  futuras: no borra copias que terceros ya hayan descargado.
 
 ### T2. Spam mediante solicitudes de contacto
 
@@ -104,6 +105,21 @@
   verificados; render aislado sin JS ni recursos remotos; enlaces con destino visible;
   cuarentena como primera barrera.
 
+### T6 bis. Compromiso de clave de dispositivo y mensajes históricos
+
+- **Escenario:** se compromete la clave X25519 de un dispositivo; el atacante
+  descifra sobres retenidos que iban envueltos para ese dispositivo, o intenta
+  emparejar un dispositivo falso.
+- **Mitigación:** revocación del dispositivo (fuera de la `AliasPolicy`) y
+  rotación de claves; retención corta en el relay (borrado tras entrega o TTL)
+  para minimizar copias; el emparejamiento exige aprobación de un dispositivo
+  existente o de la raíz, y la política avanza por serial monótono firmado.
+- **Residual (explícito):** SELO v1 **no** ofrece forward secrecy ni seguridad
+  post-compromiso: los wraps HPKE van a claves de dispositivo de larga
+  duración. No se afirmarán estas propiedades hasta demostrarlas (p. ej. con
+  MLS); los dispositivos desconectados durante meses reciben la política y el
+  estado al reconectar, con seriales que impiden retrocesos silenciosos.
+
 ### T7. Robo o pérdida de dispositivo
 
 - **Escenario:** alguien accede al portátil o extrae datos del disco.
@@ -116,9 +132,11 @@
 ### T8. Pérdida del kit de recuperación
 
 - **Escenario:** el usuario pierde todos los dispositivos y la frase de recuperación.
-- **Mitigación:** onboarding que obliga a verificar el kit; recordatorios; opción futura de
-  recuperación social (Shamir entre contactos/dispositivos). Sin kit no hay recuperación:
-  debe quedar claro en la UI.
+- **Mitigación:** onboarding que obliga a verificar el kit; recordatorios; advertencias
+  contra fotografiar las palabras y subirlas a nubes/sincronizaciones; prueba guiada de
+  restauración; opción futura de recuperación social (Shamir entre contactos/dispositivos)
+  y de transferencia entre dispositivos con backup cifrado — líneas a estudiar, no
+  prometidas. Sin kit no hay recuperación: debe quedar claro en la UI.
 
 ### T9. Abuso de recursos del relay (DoS)
 

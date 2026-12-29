@@ -292,6 +292,10 @@ Detalle en [`MIGRATION.md`](./MIGRATION.md). Cuatro piezas y cinco niveles de us
 5. **Spike de Blood:** ¿lo hacemos ya (1 semana, fase 0) o lo posponemos a después del
    prototipo visual?
 6. **Prototipo visual:** ¿prefieres React (propuesto) o Svelte para la UI?
+7. **Puerta SMTP pública:** ¿servimos un dominio gateway propio (direcciones por
+   servicio para cualquier usuario) o solo BYOD con MX propio? ¿Rechazo `550` o
+   descarte silencioso por defecto al revocar un nombre gateway? (Notas en
+   [`NOTAS-REVISION-EXTERNA.md`](./NOTAS-REVISION-EXTERNA.md).)
 
 ---
 

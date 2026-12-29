@@ -229,6 +229,11 @@ completa la invitación.
 
 - [ ] Recepción SMTP (TLS, límites, SPF/DKIM/DMARC) y conversión a sobre SELO con
       `provenance = legacy_bridge`; cifrado para los dispositivos del destinatario.
+      (Hito temprano, antes del importador completo: demo Gmail → Documentos → revocar.)
+- [ ] Direcciones gateway por servicio (`servicio.sufijo@dominio-puente` → permiso y
+      espacio) revocables en SMTP (`550` o descarte silencioso, configurable).
+- [ ] Conservación del correo original completo (MIME) como blob cifrado verificable
+      junto a los campos parseados.
 - [ ] Admisión en Cuarentena por defecto; rechazo si el alias es `grants_only`.
 - [ ] Permiso delegado (`grantee.kind = "bridge"` + lista blanca de remitentes clásicos):
       `POST /legacy-allowlist` en `selod`, verificación en el puente.

@@ -83,7 +83,12 @@ Binario Rust separado de `selod` (puede desplegarse en la misma máquina o en ot
      `_selo.<dominio-del-puente>`;
    - `clear_header.provenance = { kind: "legacy_bridge", bridge_domain, legacy_from_hash, auth_results, signature }`;
    - contenido cifrado para los dispositivos del destinatario (claves tomadas de su
-     `AliasPolicy`) e incluye `legacy.from` (dirección clásica) y cabeceras relevantes.
+     `AliasPolicy`) e incluye `legacy.from` (dirección clásica) y cabeceras relevantes;
+   - el correo original completo (RFC 822: cabeceras + MIME + adjuntos) se conserva
+     como blob cifrado verificable (`original.eml`) junto a los campos parseados, para
+     auditoría y exportación. El servidor SMTP ve el mensaje en claro al ingerirlo
+     (no hay cifrado extremo a extremo desde remitentes clásicos); el almacenamiento
+     posterior queda cifrado con las claves del destinatario.
 4. **Admisión:**
    - **Por defecto:** Cuarentena.
    - **Lista blanca del usuario:** si existe un `Grant` con `grantee.kind = "bridge"` y
@@ -95,6 +100,39 @@ Binario Rust separado de `selod` (puede desplegarse en la misma máquina o en ot
      `In-Reply-To`/asunto normalizado se admiten en la categoría de la conversación durante
      una ventana acotada (p. ej. 14 días), sin necesidad de lista blanca.
    - **Nunca** se puede saltar el modo `grants_only` del alias sin lista blanca/ventana.
+
+#### Direcciones gateway por servicio y revocación SMTP
+
+Además del `alias-id` criptográfico (26 caracteres base32 aleatorios,
+RFC-0001), el puente puede publicar **nombres gateway** legibles por servicio
+(`amazon.x7k2@<dominio-puente>`, `renfe.m9p4@…`) asociados a un alias y a un
+permiso/espacio por defecto. Son adaptadores externos, no identidades
+nuevas: registrarse en cualquier web con esa dirección entrega correo
+clásico normal que el puente clasifica en el espacio del permiso (o en
+Cuarentena), sin que el emisor necesite saber qué es SELO. El sufijo
+aleatorio hace la dirección difícil de adivinar; la autorización real sigue
+siendo el permiso + la autenticación del remitente (SPF/DKIM/DMARC).
+
+Revocar un nombre gateway detiene la recepción SMTP de inmediato, con dos
+comportamientos configurables por nombre:
+
+- **Rechazo** (`550 5.7.1`): señalas al emisor que la dirección ya no opera
+  (útil para limpiar listas del emisor).
+- **Descarte silencioso**: aceptas y descartas sin entregar (útil contra
+  abuso; no genera rebotes).
+
+Dos niveles de servicio, sin prometer al correo clásico propiedades que no
+tiene: el **básico** (compatible con cualquier emisor) revoca direcciones,
+bloquea remitentes y clasifica; el **avanzado** (emisor SELO nativo) añade
+permisos criptográficos por finalidad y políticas negociadas. Si un mismo
+remitente mezcla facturas y publicidad, el nivel básico no puede separar
+finalidades solo por SMTP: aplican reglas locales y clasificación del
+cliente, y la separación por permiso llega cuando el emisor usa SELO.
+
+Creación asistida (extensión de navegador, fase posterior): al registrarse
+en un servicio, la extensión genera el nombre gateway y su permiso con el
+espacio elegido y rellena el formulario; revocar es un gesto en SELO, sin
+perseguir enlaces de baja en cada correo.
 
 #### Salida (SELO → correo clásico)
 

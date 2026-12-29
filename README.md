@@ -3,8 +3,12 @@
 **Correo de nueva generación: identidad privada, alias independientes, permisos revocables
 y buzones clasificados desde el primer mensaje.**
 
-> Estado: **diseño y planificación**. Todavía no hay código. Este repositorio contiene la
-> visión, la arquitectura, el plan de migración desde el correo clásico y el roadmap.
+> **Tu correo, bajo tus condiciones. No des tu correo: concede un permiso.**
+
+> Estado: **Fases 0–3 implementadas** (núcleo criptográfico `selo-core` con vectores de
+> prueba, relay `selod` con persistencia, CLI y demo extremo a extremo verificados);
+> Fase 4 (app integrada) en curso. Es software de desarrollo, **sin auditar**: no lo
+> uses para comunicaciones que exijan garantías de producción todavía.
 
 SELO es un protocolo abierto de comunicación asíncrona (mensajes largos, adjuntos,
 facturas, marcas, contactos) que cambia tres reglas del correo tradicional:
@@ -46,7 +50,21 @@ revocar.
   implementar. La app oficial usa permisos y solicitudes de contacto (con PoW y límites).
 - **Migración desde el correo clásico:** por capas y sin dar el salto de golpe: importador
   local de tu buzón actual, puente SMTP (siempre hacia Cuarentena salvo lista blanca
-  explícita), invitaciones y asistente de migración. Ver [`docs/MIGRATION.md`](./docs/MIGRATION.md).
+  explícita) con direcciones por servicio revocables en cualquier momento (rechazo SMTP
+  o descarte, configurable), invitaciones y asistente de migración. SELO es soberano
+  internamente y compatible externamente: el emisor clásico no necesita saber qué es SELO.
+  Ver [`docs/MIGRATION.md`](./docs/MIGRATION.md).
+
+## Estado real: implementado vs. aspiracional
+
+| Implementado y con tests | Aspiracional / pendiente |
+| ------------------------ | ------------------------ |
+| RFC-0001..0004 como borrador + vectores congelados en `tests/vectors/` | Auditoría externa del protocolo y del código |
+| `selo-core`: identidad/BIP39, dCBOR, grants, sobre HPKE, blobs, respaldo cifrado | Forward secrecy / seguridad post-compromiso (MLS) — **no** afirmadas en v1 |
+| `selod`: admisión, cupos atómicos, revocación efectiva, PoW, inbox/events, Postgres + S3, demo extremo a extremo | Puente SMTP, importador IMAP, federación, keystore del SO, recuperación social |
+| App Tauri con identidad/alias/permisos reales por IPC (Fase 4 en curso) | Extensiones de navegador, postage (fuera de la app oficial) |
+
+Notas de revisión externa incorporadas: [`docs/NOTAS-REVISION-EXTERNA.md`](./docs/NOTAS-REVISION-EXTERNA.md).
 
 ## Documentación
 
@@ -56,6 +74,8 @@ revocar.
 | [`docs/PLAN.md`](./docs/PLAN.md)                 | Plan estratégico: alcance, decisiones, producto, equipo, riesgos.         |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Diseño técnico completo: cripto, objetos, protocolo, relay, app, despliegue. |
 | [`docs/MIGRATION.md`](./docs/MIGRATION.md)       | Plan gradual para migrar desde el correo clásico.                         |
+| [`docs/SELF_HOSTING.md`](./docs/SELF_HOSTING.md) | Auto-hospedaje del relay con Docker Compose y demo extremo a extremo.     |
+| [`docs/NOTAS-REVISION-EXTERNA.md`](./docs/NOTAS-REVISION-EXTERNA.md) | Revisión externa incorporada: brechas, posicionamiento y prioridades. |
 | [`docs/ROADMAP.md`](./docs/ROADMAP.md)           | Fases, tareas y criterios de salida.                                      |
 | [`docs/WORKPLAN.md`](./docs/WORKPLAN.md)         | Plan de trabajo por sesiones: siguiente tarea, reparto y registro.        |
 | [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md) | Activos, adversarios, amenazas y mitigaciones.                            |

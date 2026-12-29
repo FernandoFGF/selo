@@ -387,6 +387,16 @@ El núcleo criptográfico no se toca durante el spike.
     firmados con `selo-client`. ✅ Siguiente: sync HTTP contra `selod` (registro de
     alias, inbox/events, envío) sustituyendo los datos simulados restantes.
 
+- [x] **S27 — Incorporación de revisión externa (docs).** (2026-12-29)
+  - [x] [`docs/NOTAS-REVISION-EXTERNA.md`](./NOTAS-REVISION-EXTERNA.md): qué ya estaba
+    en el diseño, qué se acepta como brecha (recuperación UX, sin FS/PCS en v1,
+    metadatos, límites de la revocación y del PoW) y posicionamiento adoptado.
+  - [x] Actualizados README (estado real implementado vs. aspiracional y lema),
+    MIGRATION (direcciones gateway por servicio, rechazo/descarte configurable,
+    conservación del MIME original, extensión de navegador P2), THREAT_MODEL
+    (T6 bis, T8) y ROADMAP Fase 6B (recepción SMTP temprana como hito).
+  - *Hecho cuando:* los apuntes quedan en el proyecto y enlazados. ✅
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -434,4 +444,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S23 | Fase 3 rodaja 5: trait `AdmissionProvider` (grants/contact_requests), atestación DNS `_selo` con hickory y SSE en streaming (`?stream=1`); siguiente: rate limiting, config/imagen Docker, logs/métricas | `e89fb4f` |
 | 2026-12-29 | S24 | Fase 3 rodaja 6: rate limiting por IP/clave/alias, timeouts, logs JSON sin contenido y `/metrics` con contadores agregados; siguiente: config TOML + imagen Docker `selod` y guía de auto-hospedaje | `24ddf5a` |
 | 2026-12-29 | S25 | Fase 3 cierre: config TOML de `selod`, imagen Docker + servicio en compose, tests de escenarios (caducado/revocado/categoría/firma/replay/oversize) y demo extremo a extremo contra el `selod` de Docker; siguiente: Fase 4 (app integrada) | `ab6a92d` |
-| 2026-12-29 | S26 | Fase 4 rodaja 1: `selo-client` real (identidad/alias/grants/sobre) y comandos IPC Tauri cableados en onboarding/alias/permisos; siguiente: sync HTTP contra `selod` | — |
+| 2026-12-29 | S26 | Fase 4 rodaja 1: `selo-client` real (identidad/alias/grants/sobre) y comandos IPC Tauri cableados en onboarding/alias/permisos; siguiente: sync HTTP contra `selod` | `3f5a785` |
+| 2026-12-29 | S27 | Notas de revisión externa incorporadas al proyecto (pasarela SMTP como P0, direcciones gateway por servicio, honestidad FS/UX de recuperación, posicionamiento «soberano dentro, compatible fuera»); siguiente: sync HTTP contra `selod` | — |
