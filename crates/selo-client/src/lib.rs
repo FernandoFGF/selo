@@ -367,6 +367,34 @@ fn get_or_create_store_key(keystore: &dyn Keystore) -> Result<[u8; 32]> {
     }
 }
 
+/// Opens the store, recovering from an unreadable file: if the existing
+/// file cannot be opened with the keychain key (key mismatch after a
+/// racing first-run, corruption, …) it is renamed aside — never deleted —
+/// and a fresh encrypted store is created with the same key, so the
+/// identity backup (whose passphrase derives from that key) still unlocks.
+fn open_store_recovering(store_path: &std::path::Path, store_key: &[u8; 32]) -> Result<LocalStore> {
+    match LocalStore::open(store_path, store_key) {
+        Ok(store) => Ok(store),
+        Err(first) => {
+            if store_path.exists() {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let mut archived = store_path.as_os_str().to_owned();
+                archived.push(format!(".invalid-{nanos}"));
+                std::fs::rename(store_path, &archived)
+                    .map_err(|_| ClientError::Store(format!("unreadable store file: {first}")))?;
+            }
+            LocalStore::open(store_path, store_key).map_err(|_| {
+                ClientError::Store(format!(
+                    "local store could not be opened (archived the unreadable file): {first}"
+                ))
+            })
+        }
+    }
+}
+
 pub fn provision_identity(
     keystore: &dyn Keystore,
     store_path: &std::path::Path,
@@ -384,7 +412,7 @@ pub fn provision_identity(
             identity
         }
     };
-    let store = LocalStore::open(store_path, &store_key)?;
+    let store = open_store_recovering(store_path, &store_key)?;
     Ok(ProvisionedClient { identity, store })
 }
 
@@ -426,7 +454,7 @@ pub fn provision_identity_from_mnemonic(
             identity
         }
     };
-    let store = LocalStore::open(store_path, &store_key)?;
+    let store = open_store_recovering(store_path, &store_key)?;
     Ok(ProvisionedClient { identity, store })
 }
 
@@ -484,6 +512,52 @@ mod tests {
         let other = mnemonic_from_entropy(&[8u8; 32]).unwrap();
         assert!(provision_identity_from_mnemonic(&ks, &path, &other).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn provision_recovers_from_store_encrypted_with_another_key() {
+        let path =
+            std::env::temp_dir().join(format!("selo-client-recover-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // Pre-existing store encrypted with a key the keystore no longer has
+        // (e.g. two racing first runs): opening it raw must fail, but
+        // provisioning archives it aside and creates a fresh store.
+        {
+            let foreign = LocalStore::open(&path, &[9u8; 32]).unwrap();
+            foreign
+                .put_alias(&AliasRecord {
+                    alias_id: [2u8; 16],
+                    label: "Old".to_owned(),
+                    address: "old@relay.example".to_owned(),
+                    sign_pub: [3u8; 32],
+                    agree_pub: [4u8; 32],
+                })
+                .unwrap();
+        }
+        assert!(LocalStore::open(&path, &[7u8; 32]).is_err());
+        let ks = MemoryKeystore::new();
+        let first = provision_identity(&ks, &path).unwrap();
+        let identity_id = first.identity.identity_id().unwrap();
+        assert!(first.store.list_aliases().unwrap().is_empty());
+        drop(first);
+        // The unreadable file was archived aside, not deleted.
+        let dir = path.parent().unwrap();
+        let archived = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".invalid-"));
+        assert!(archived);
+        let second = provision_identity(&ks, &path).unwrap();
+        assert_eq!(second.identity.identity_id().unwrap(), identity_id);
+        let _ = std::fs::remove_file(&path);
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.contains(&format!("selo-client-recover-{}", std::process::id()))
+                && name.contains(".invalid-")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     #[test]

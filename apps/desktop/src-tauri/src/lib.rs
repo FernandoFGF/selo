@@ -32,7 +32,13 @@ fn cloned_active_identity(session: &Session) -> Option<Identity> {
     active_identity(session).cloned()
 }
 
+/// Serializes first-time provisioning so parallel calls (startup
+/// auto-unlock + a click, two app windows) cannot generate different
+/// store keys and orphan the encrypted store.
+static PROVISION_LOCK: Mutex<()> = Mutex::new(());
+
 fn provision_with_keystore(app: &tauri::AppHandle) -> Result<ProvisionedClient, String> {
+    let _guard = PROVISION_LOCK.lock().unwrap();
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     selo_client::provision_identity(&SystemKeystore::default(), &dir.join("store.db"))
         .map_err(|e| e.to_string())
@@ -175,6 +181,7 @@ async fn identity_restore_mnemonic(
     words: String,
     state: State<'_, SessionState>,
 ) -> Result<IdentityInfo, String> {
+    let _guard = PROVISION_LOCK.lock().unwrap();
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let provisioned =
         selo_client::provision_identity_from_mnemonic(&SystemKeystore::default(), &dir.join("store.db"), &words)

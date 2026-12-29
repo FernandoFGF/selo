@@ -448,6 +448,24 @@ El núcleo criptográfico no se toca durante el spike.
     abierto cae en su espacio correcto. ✅ Siguiente: eventos SSE en la app
     (actualización sin pulsar Fetch) y bandeja persistente desde el almacén.
 
+- [x] **S31 — Fase 4 (rodaja 5): onboarding simple de cuenta + recuperación del almacén.** (2026-12-29)
+  - [x] Error «file is not a database» al crear la identidad: el `store.db`
+    existente estaba cifrado con otra clave (dos primeras aperturas en carrera
+    generaron dos claves). Ahora `provision_*` archiva el fichero ilegible
+    como `store.db.invalid-<ts>` (nunca lo borra) y crea un almacén nuevo con
+    la clave actual del keystore; la identidad se desbloquea igual. Las
+    provisiones en Tauri se serializan con un lock para que no haya carreras.
+  - [x] Onboarding rediseñado según uso real: botón principal **Create account**
+    (guarda en el keystore del SO; al reabrir, la cuenta aparece sola y
+    desbloqueada). Fuera el flujo avanzado de passphrase/backup de la UI.
+  - [x] Palabras de recuperación visibles **una sola vez**: se muestran solo al
+    crear la cuenta, con aviso, y el botón «I’ve saved them» las borra de la
+    pantalla para siempre; solo hacen falta para restaurar tras perder la
+    sesión o en otro dispositivo (panel separado, que también las limpia).
+  - *Hecho cuando:* crear cuenta no exige pegar secretos y el error de almacén
+    ilegible se recupera sin tocar el código. ✅ Siguiente: SSE en la app y
+    bandeja persistente desde el almacén.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -499,4 +517,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S27 | Notas de revisión externa incorporadas al proyecto (pasarela SMTP como P0, direcciones gateway por servicio, honestidad FS/UX de recuperación, posicionamiento «soberano dentro, compatible fuera»); siguiente: sync HTTP contra `selod` | `0b35b43` |
 | 2026-12-29 | S28 | Fase 4 rodaja 2: sync HTTP en `selo-client` (RFC 9421, registro/grants/blobs/envío/inbox) con test real contra `selod` y paneles reales en la app; siguiente: keystore del SO + almacén local cifrado | `dd37011` |
 | 2026-12-29 | S29 | Fase 4 rodaja 3: keystore del SO (`keyring`) + almacén local SQLCipher (alias/grants/mensajes persistentes, auto-unlock en la app); siguiente: SSE en la app y bandeja real persistente | `3c6640d` |
-| 2026-12-29 | S30 | Fase 4 rodaja 4: app solo-real sin datos simulados, clasificación por espacios al abrir (grant→categoría, legacy/contact→Cuarentena) y revocación desde la app; incluye fixes de las pruebas manuales (camelCase IPC, auto-unlock, restauración por mnemónico, ajustes persistidos); siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S30 | Fase 4 rodaja 4: app solo-real sin datos simulados, clasificación por espacios al abrir (grant→categoría, legacy/contact→Cuarentena) y revocación desde la app; incluye fixes de las pruebas manuales (camelCase IPC, auto-unlock, restauración por mnemónico, ajustes persistidos); siguiente: SSE en la app y bandeja persistente | `0aadafe` |
+| 2026-12-29 | S31 | Fase 4 rodaja 5: onboarding de cuenta simple (crear → guardada en keystore → reabrir sin escribir nada; palabras visibles una vez y borradas) + recuperación automática del almacén ilegible (archivado, provisiones serializadas); siguiente: SSE en la app y bandeja persistente | — |

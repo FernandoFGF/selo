@@ -1,13 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   aliasCreate,
-  base64ToBytes,
-  bytesToBase64,
   grantIssue,
-  identityCreate,
   identityCreateKeystore,
   identityRestoreMnemonic,
-  identityUnlock,
   identityUnlockKeystore,
   relayFetchInbox,
   relayRegisterAlias,
@@ -63,9 +59,7 @@ function App() {
     storedValue("selo.relayAliasId", ""),
   );
 
-  const [passphrase, setPassphrase] = useState("");
   const [identityInfo, setIdentityInfo] = useState<IdentityInfo | null>(null);
-  const [backupText, setBackupText] = useState("");
   const [recoveryText, setRecoveryText] = useState("");
   const [realAliases, setRealAliases] = useState<AliasInfo[]>([]);
   const [realGrants, setRealGrants] = useState<GrantInfo[]>([]);
@@ -120,7 +114,7 @@ function App() {
       const info = await identityCreateKeystore();
       setIdentityInfo(info);
       setBackendError("");
-      setNotice("Identity created in system keystore (real, local).");
+      setNotice("Account created and saved on this device (system keystore).");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -131,7 +125,7 @@ function App() {
       const info = await identityUnlockKeystore();
       setIdentityInfo(info);
       setBackendError("");
-      setNotice("Identity unlocked from system keystore (real, local).");
+      setNotice("Saved account unlocked (real, local).");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -141,34 +135,20 @@ function App() {
     try {
       const info = await identityRestoreMnemonic(recoveryText);
       setIdentityInfo(info);
+      setRecoveryText("");
       setBackendError("");
-      setNotice("Identity restored from recovery words (real, local).");
+      setNotice("Account restored from recovery words (real, local). Words cleared from this screen.");
     } catch (e) {
       setBackendError(String(e));
     }
   }
 
-  async function handleIdentityCreate() {
-    try {
-      const info = await identityCreate(passphrase);
-      setIdentityInfo(info);
-      setBackupText(bytesToBase64(info.backup));
-      setBackendError("");
-      setNotice("Identity created (real, local). Save the recovery kit and backup.");
-    } catch (e) {
-      setBackendError(String(e));
-    }
-  }
-
-  async function handleIdentityUnlock() {
-    try {
-      const info = await identityUnlock(passphrase, base64ToBytes(backupText));
-      setIdentityInfo(info);
-      setBackendError("");
-      setNotice("Identity unlocked (real, local).");
-    } catch (e) {
-      setBackendError(String(e));
-    }
+  // Recovery words are shown exactly once, right after creation. Once the
+  // user confirms they saved them, drop them from UI state for good: the
+  // account stays saved in the OS keystore and unlocks on its own.
+  function handleWordsSaved() {
+    setIdentityInfo((prev) => (prev ? { ...prev, mnemonic: null } : prev));
+    setNotice("Recovery words hidden. Keep your offline copy safe — they are only needed to restore this account on another device or after losing this session.");
   }
 
   async function handleRealAlias() {
@@ -590,81 +570,87 @@ function App() {
 
         {view === "onboarding" && (
           <section>
-            <h2>Onboarding — real local identity</h2>
-            <p>
-              Identity creation runs in Rust (`selo-client` via Tauri IPC):
-              BIP39 mnemonic + device keys. With the system keystore option,
-              the identity is stored in your OS keychain and unlocks
-              automatically on the next launch — no passphrase or backup
-              pasting needed day to day.
-            </p>
-            <div className="form">
-              <button type="button" onClick={() => void handleIdentityCreateKeystore()}>
-                Create identity (system keystore)
-              </button>
-              <button type="button" onClick={() => void handleIdentityUnlockKeystore()}>
-                Unlock from keystore
-              </button>
-            </div>
+            <h2>Onboarding — your account on this device</h2>
+            {!identityInfo && (
+              <div className="card">
+                <h3>Create your account</h3>
+                <p>
+                  SELO creates your identity here and saves it in your system
+                  keychain. Next time you open the app, your account is there
+                  again — no passwords or words to type day to day.
+                </p>
+                <div className="form">
+                  <button type="button" onClick={() => void handleIdentityCreateKeystore()}>
+                    Create account
+                  </button>
+                  <button type="button" onClick={() => void handleIdentityUnlockKeystore()}>
+                    Unlock saved account
+                  </button>
+                </div>
+                <p className="preview">
+                  Creating an account when one is already saved simply unlocks
+                  that saved account.
+                </p>
+              </div>
+            )}
+
             {identityInfo?.mnemonic && (
-              <>
-                <h3>Recovery kit — save these 24 words</h3>
+              <div className="card">
+                <h3>Save your recovery words — shown only this once</h3>
+                <p>
+                  Write down these 24 words and keep them somewhere safe and
+                  offline. When you confirm, they are erased from this screen
+                  and never shown again on this device. You will only need
+                  them if you lose this session/device or want to open your
+                  account on another device.
+                </p>
                 <pre className="body">{identityInfo.mnemonic}</pre>
-              </>
+                <button type="button" onClick={handleWordsSaved}>
+                  I’ve saved them — hide them forever
+                </button>
+              </div>
             )}
+
             {identityInfo && (
-              <p>
-                identity_id <code>{identityInfo.identity_id}</code>
-                <br />
-                device <code>{identityInfo.device_id}</code>
-                <br />
-                device_sign_pub <code>{identityInfo.device_sign_pub}</code>
-                <br />
-                device_enc_pub <code>{identityInfo.device_enc_pub}</code>
-              </p>
+              <div className="card">
+                <h3>Your account is saved on this device</h3>
+                <p>
+                  identity_id <code>{identityInfo.identity_id}</code>
+                  <br />
+                  device <code>{identityInfo.device_id}</code>
+                  <br />
+                  device_sign_pub <code>{identityInfo.device_sign_pub}</code>
+                  <br />
+                  device_enc_pub <code>{identityInfo.device_enc_pub}</code>
+                </p>
+                {!identityInfo.mnemonic && (
+                  <p className="preview">
+                    Recovery words are only needed to restore this account
+                    after losing this session or on another device.
+                  </p>
+                )}
+              </div>
             )}
-            <h3>Recover with your 24 words</h3>
-            <p>Restores your root identity on this device (with fresh device keys). Only on a device you trust.</p>
-            <div className="form">
-              <textarea
-                rows={3}
-                value={recoveryText}
-                onChange={(e) => setRecoveryText(e.currentTarget.value)}
-                placeholder="word1 word2 … word24"
-              />
-              <button type="button" onClick={() => void handleRestoreMnemonic()}>
-                Restore from recovery words
-              </button>
-            </div>
-            <h3>Passphrase backup (advanced)</h3>
-            <p>
-              Portable alternative: create an encrypted backup blob below and
-              keep it yourself. Unlocking it requires pasting the backup and
-              using the same passphrase.
-            </p>
-            <div className="form">
-              <label>
-                Passphrase (backup encryption)
-                <input
-                  type="password"
-                  value={passphrase}
-                  onChange={(e) => setPassphrase(e.currentTarget.value)}
-                />
-              </label>
-              <button type="button" onClick={() => void handleIdentityCreate()}>
-                Create identity (passphrase backup, advanced)
-              </button>
-              <label>
-                Backup (base64)
+
+            <div className="card">
+              <h3>Restore with your 24 words</h3>
+              <p>
+                Only for a lost session or a new device: paste your recovery
+                words to open this account here (with fresh device keys).
+                Only on a device you trust — the words are cleared from this
+                screen as soon as they are accepted.
+              </p>
+              <div className="form">
                 <textarea
-                  rows={4}
-                  value={backupText}
-                  onChange={(e) => setBackupText(e.currentTarget.value)}
+                  rows={3}
+                  value={recoveryText}
+                  onChange={(e) => setRecoveryText(e.currentTarget.value)}
+                  placeholder="word1 word2 … word24"
                 />
-              </label>
-              <button type="button" onClick={() => void handleIdentityUnlock()}>
-                Unlock with passphrase backup
-              </button>
+                <button type="button" onClick={() => void handleRestoreMnemonic()}>
+                  Restore account from recovery words
+                </button>
+              </div>
             </div>
           </section>
         )}
