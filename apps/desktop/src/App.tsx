@@ -3,6 +3,7 @@ import {
   aliasCreate,
   grantIssue,
   identityCreateKeystore,
+  identityForget,
   identityRestoreMnemonic,
   identityUnlockKeystore,
   relayFetchInbox,
@@ -97,10 +98,23 @@ function App() {
           setRelayAliasId((prev) => prev || s.aliases[0].alias_id);
         }
         // After an app restart the backend session is empty even though an
-        // identity exists in the OS keystore: try to unlock it directly.
+        // identity exists in the OS keystore: unlock it, then re-read the
+        // snapshot so aliases/grants from the encrypted store reappear.
         try {
           setIdentityInfo(await identityUnlockKeystore());
-        } catch {
+          const fresh = await sessionSnapshot();
+          setRealAliases(fresh.aliases);
+          setRealGrants(fresh.grants);
+          if (fresh.aliases.length > 0) {
+            setRelayAliasId((prev) => prev || fresh.aliases[0].alias_id);
+          }
+        } catch (e) {
+          const message = String(e);
+          if (!message.includes("no identity stored in the system keystore yet")) {
+            setBackendError(
+              `Saved account could not be unlocked automatically: ${message} (see Onboarding to restore or forget this device's session)`,
+            );
+          }
           /* no keystore identity yet: onboarding panel will say so */
         }
       })
@@ -126,6 +140,22 @@ function App() {
       setIdentityInfo(info);
       setBackendError("");
       setNotice("Saved account unlocked (real, local).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  // Closes the session on this device: the saved account is removed from
+  // the OS keystore, so the next launch starts fresh (create or restore).
+  async function handleSignOut() {
+    try {
+      await identityForget();
+      setIdentityInfo(null);
+      setRealAliases([]);
+      setRealGrants([]);
+      setSelected(null);
+      setBackendError("");
+      setNotice("Session closed on this device. Your recovery words can restore this account anywhere.");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -591,6 +621,9 @@ function App() {
                   Creating an account when one is already saved simply unlocks
                   that saved account.
                 </p>
+                <button type="button" onClick={() => void handleSignOut()}>
+                  Close session on this device (forget saved account)
+                </button>
               </div>
             )}
 
@@ -629,6 +662,9 @@ function App() {
                     after losing this session or on another device.
                   </p>
                 )}
+                <button type="button" onClick={() => void handleSignOut()}>
+                  Close session on this device
+                </button>
               </div>
             )}
 

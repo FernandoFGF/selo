@@ -370,8 +370,8 @@ fn get_or_create_store_key(keystore: &dyn Keystore) -> Result<[u8; 32]> {
 /// Opens the store, recovering from an unreadable file: if the existing
 /// file cannot be opened with the keychain key (key mismatch after a
 /// racing first-run, corruption, …) it is renamed aside — never deleted —
-/// and a fresh encrypted store is created with the same key, so the
-/// identity backup (whose passphrase derives from that key) still unlocks.
+/// and a fresh encrypted store is created with the same key. The identity
+/// lives independently in the keystore (see `load_stored_identity`).
 fn open_store_recovering(store_path: &std::path::Path, store_key: &[u8; 32]) -> Result<LocalStore> {
     match LocalStore::open(store_path, store_key) {
         Ok(store) => Ok(store),
@@ -395,20 +395,97 @@ fn open_store_recovering(store_path: &std::path::Path, store_key: &[u8; 32]) -> 
     }
 }
 
+const IDENTITY_KEY_V1: &str = "identity-v1";
+const LEGACY_IDENTITY_KEY: &str = "identity-backup";
+
+/// Serializes identity secret material for direct keystore storage. The OS
+/// keystore is the at-rest protection (like a password manager entry), so
+/// the identity no longer depends on the store key: the two can never
+/// desynchronize each other.
+fn identity_to_keystore_bytes(identity: &Identity) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9 + identity.mnemonic.len() + 16 + 32 + 32);
+    out.extend_from_slice(b"SELOID1");
+    out.extend_from_slice(&(identity.mnemonic.len() as u16).to_be_bytes());
+    out.extend_from_slice(identity.mnemonic.as_bytes());
+    out.extend_from_slice(&identity.device_id);
+    out.extend_from_slice(&identity.device_sign_seed);
+    out.extend_from_slice(&identity.device_agree_seed);
+    out
+}
+
+fn identity_from_keystore_bytes(bytes: &[u8]) -> Result<Identity> {
+    let corrupt = || ClientError::Keystore("corrupt stored identity".to_owned());
+    if bytes.len() < 9 || &bytes[..7] != b"SELOID1" {
+        return Err(corrupt());
+    }
+    let mnemonic_len = u16::from_be_bytes([bytes[7], bytes[8]]) as usize;
+    if bytes.len() != 9 + mnemonic_len + 16 + 32 + 32 {
+        return Err(corrupt());
+    }
+    let mnemonic = std::str::from_utf8(&bytes[9..9 + mnemonic_len])
+        .map_err(|_| corrupt())?
+        .to_owned();
+    let _ = mnemonic_to_entropy(&mnemonic)?;
+    let at = 9 + mnemonic_len;
+    Ok(Identity {
+        mnemonic,
+        device_id: bytes[at..at + 16].try_into().map_err(|_| corrupt())?,
+        device_sign_seed: bytes[at + 16..at + 48].try_into().map_err(|_| corrupt())?,
+        device_agree_seed: bytes[at + 48..at + 80].try_into().map_err(|_| corrupt())?,
+    })
+}
+
+/// Loads the stored identity: v1 entry first, then the legacy passphrase
+/// backup (passphrase derived from the store key) migrated to v1. A legacy
+/// backup that no longer decrypts (store key rotated after a racing first
+/// run) is an explicit error — never silently replaced — so the user can
+/// restore from recovery words or forget this device's session.
+fn load_stored_identity(keystore: &dyn Keystore, store_key: &[u8; 32]) -> Result<Option<Identity>> {
+    if let Some(bytes) = keystore.get(IDENTITY_KEY_V1)? {
+        return Ok(Some(identity_from_keystore_bytes(&bytes)?));
+    }
+    if let Some(blob) = keystore.get(LEGACY_IDENTITY_KEY)? {
+        let identity = Identity::unlock(&blob, &hex_encode(store_key)).map_err(|_| {
+            ClientError::Keystore(
+                "saved identity in the system keystore could not be read (it may belong to an \
+                 older store key); restore it from your recovery words, or forget this \
+                 device's saved session and create a new account"
+                    .to_owned(),
+            )
+        })?;
+        keystore.set(IDENTITY_KEY_V1, &identity_to_keystore_bytes(&identity))?;
+        let _ = keystore.delete(LEGACY_IDENTITY_KEY);
+        return Ok(Some(identity));
+    }
+    Ok(None)
+}
+
+/// Forgets the saved session on this device: removes the identity and the
+/// store key from the OS keystore. The encrypted store file becomes
+/// unreadable and is archived aside on the next provisioning.
+pub fn forget_identity(keystore: &dyn Keystore) -> Result<()> {
+    keystore.delete(IDENTITY_KEY_V1)?;
+    keystore.delete(LEGACY_IDENTITY_KEY)?;
+    keystore.delete("store-key")?;
+    Ok(())
+}
+
 pub fn provision_identity(
     keystore: &dyn Keystore,
     store_path: &std::path::Path,
 ) -> Result<ProvisionedClient> {
     let store_key: [u8; 32] = get_or_create_store_key(keystore)?;
-    // The keystore already protects these values; the backup passphrase
-    // derived from the store key keeps the blob format identical to the
-    // CLI flow (defense in depth if a keystore value is ever exported).
-    let backup_passphrase = hex_encode(&store_key);
-    let identity = match keystore.get("identity-backup")? {
-        Some(blob) => Identity::unlock(&blob, &backup_passphrase)?,
+    let identity = match load_stored_identity(keystore, &store_key)? {
+        Some(identity) => identity,
         None => {
-            let (identity, blob) = Identity::create_random(&backup_passphrase)?;
-            keystore.set("identity-backup", &blob)?;
+            let entropy = random_array::<32>();
+            let identity = Identity {
+                mnemonic: mnemonic_from_entropy(&entropy)?,
+                device_id: random_array(),
+                device_sign_seed: random_array(),
+                device_agree_seed: random_array(),
+            };
+            keystore.set(IDENTITY_KEY_V1, &identity_to_keystore_bytes(&identity))?;
             identity
         }
     };
@@ -431,10 +508,8 @@ pub fn provision_identity_from_mnemonic(
     let entropy = mnemonic_to_entropy(mnemonic)?;
     let normalized = mnemonic_from_entropy(&entropy)?;
     let store_key: [u8; 32] = get_or_create_store_key(keystore)?;
-    let backup_passphrase = hex_encode(&store_key);
-    let identity = match keystore.get("identity-backup")? {
-        Some(blob) => {
-            let existing = Identity::unlock(&blob, &backup_passphrase)?;
+    let identity = match load_stored_identity(keystore, &store_key) {
+        Ok(Some(existing)) => {
             if existing.mnemonic != normalized {
                 return Err(ClientError::Keystore(
                     "recovery phrase does not match the stored identity".to_owned(),
@@ -442,15 +517,17 @@ pub fn provision_identity_from_mnemonic(
             }
             existing
         }
-        None => {
+        // Nothing readable stored (absent, or a legacy backup orphaned by
+        // a rotated store key): the supplied phrase is authoritative.
+        Ok(None) | Err(_) => {
             let identity = Identity {
                 mnemonic: normalized,
                 device_id: random_array(),
                 device_sign_seed: random_array(),
                 device_agree_seed: random_array(),
             };
-            let blob = identity.encrypt(&backup_passphrase, random_array(), random_array())?;
-            keystore.set("identity-backup", &blob)?;
+            keystore.set(IDENTITY_KEY_V1, &identity_to_keystore_bytes(&identity))?;
+            let _ = keystore.delete(LEGACY_IDENTITY_KEY);
             identity
         }
     };
@@ -558,6 +635,42 @@ mod tests {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
+    }
+
+    #[test]
+    fn provision_survives_store_key_rotation_and_legacy_desync() {
+        let path =
+            std::env::temp_dir().join(format!("selo-client-desync-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let ks = MemoryKeystore::new();
+        // Legacy layout: backup encrypted under a passphrase derived from
+        // store key A, then the store key rotates to B (racing first run).
+        let key_a = [5u8; 32];
+        let (legacy, blob) = Identity::create_random(&hex_encode(&key_a)).unwrap();
+        let legacy_id = legacy.identity_id().unwrap();
+        let phrase = legacy.mnemonic.clone();
+        ks.set("store-key", &key_a).unwrap();
+        ks.set("identity-backup", &blob).unwrap();
+        ks.set("store-key", &[6u8; 32]).unwrap();
+        // Strict provisioning reports the unreadable saved identity instead
+        // of silently replacing it; the phrase restore path recovers it.
+        assert!(provision_identity(&ks, &path).is_err());
+        let restored = provision_identity_from_mnemonic(&ks, &path, &phrase).unwrap();
+        assert_eq!(restored.identity.identity_id().unwrap(), legacy_id);
+        drop(restored);
+        // From now on the identity is independent of the store key:
+        // rotating it again must not orphan the account.
+        ks.set("store-key", &[7u8; 32]).unwrap();
+        let again = provision_identity(&ks, &path).unwrap();
+        assert_eq!(again.identity.identity_id().unwrap(), legacy_id);
+        drop(again);
+        // Forgetting the session removes the saved account; the next
+        // provisioning creates a brand-new identity.
+        forget_identity(&ks).unwrap();
+        let fresh = provision_identity(&ks, &path).unwrap();
+        assert_ne!(fresh.identity.identity_id().unwrap(), legacy_id);
+        drop(fresh);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

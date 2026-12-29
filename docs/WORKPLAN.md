@@ -466,6 +466,26 @@ El núcleo criptográfico no se toca durante el spike.
     ilegible se recupera sin tocar el código. ✅ Siguiente: SSE en la app y
     bandeja persistente desde el almacén.
 
+- [x] **S32 — Fase 4 (rodaja 6): sesión persistente de verdad + cerrar sesión.** (2026-12-29)
+  - [x] Causa de «no se guarda mi cuenta»: la copia de la identidad en el
+    keystore se cifraba con una frase derivada de la clave del almacén (otra
+    entrada); si se desincronizaban, la identidad no se podía leer. Ahora la
+    identidad se guarda en el keystore como entrada v1 independiente de la
+    clave del almacén (el SO es la protección en reposo), con migración
+    automática del formato legado cuando aún es legible.
+  - [x] Un legado ilegible ya no se sustituye en silencio: error claro que
+    apunta a restaurar con las palabras (la frase es la autoridad y permite
+    re-guardar) o a olvidar la sesión en este dispositivo.
+  - [x] **Close session on this device** (`identity_forget` + `forget_identity`):
+    borra identidad y clave del keystore y limpia la sesión en memoria; la
+    cuenta vuelve a mostrarse solo tras crear/restaurar de nuevo.
+  - [x] Al arrancar, tras el auto-unlock se relee el snapshot: los alias y
+    permisos del almacén cifrado reaparecen (antes la lista salía vacía), y un
+    fallo de desbloqueo distinto de «sin cuenta guardada» se muestra en vez
+    de tragárselo en silencio. 50 tests Rust + 1 frontend en verde.
+  - *Hecho cuando:* crear cuenta una vez basta hasta cerrar sesión, como en
+    cualquier app de correo. ✅ Siguiente: SSE en la app y bandeja persistente.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -518,4 +538,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S28 | Fase 4 rodaja 2: sync HTTP en `selo-client` (RFC 9421, registro/grants/blobs/envío/inbox) con test real contra `selod` y paneles reales en la app; siguiente: keystore del SO + almacén local cifrado | `dd37011` |
 | 2026-12-29 | S29 | Fase 4 rodaja 3: keystore del SO (`keyring`) + almacén local SQLCipher (alias/grants/mensajes persistentes, auto-unlock en la app); siguiente: SSE en la app y bandeja real persistente | `3c6640d` |
 | 2026-12-29 | S30 | Fase 4 rodaja 4: app solo-real sin datos simulados, clasificación por espacios al abrir (grant→categoría, legacy/contact→Cuarentena) y revocación desde la app; incluye fixes de las pruebas manuales (camelCase IPC, auto-unlock, restauración por mnemónico, ajustes persistidos); siguiente: SSE en la app y bandeja persistente | `0aadafe` |
-| 2026-12-29 | S31 | Fase 4 rodaja 5: onboarding de cuenta simple (crear → guardada en keystore → reabrir sin escribir nada; palabras visibles una vez y borradas) + recuperación automática del almacén ilegible (archivado, provisiones serializadas); siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S31 | Fase 4 rodaja 5: onboarding de cuenta simple (crear → guardada en keystore → reabrir sin escribir nada; palabras visibles una vez y borradas) + recuperación automática del almacén ilegible (archivado, provisiones serializadas); siguiente: SSE en la app y bandeja persistente | `1c0ab8e` |
+| 2026-12-29 | S32 | Fase 4 rodaja 6: sesión persistente real — identidad en keystore independiente de la clave del almacén (migración legado, error claro si es ilegible, restauración por frase como autoridad), «cerrar sesión en este dispositivo» y recarga de alias tras el auto-unlock; siguiente: SSE en la app y bandeja persistente | — |

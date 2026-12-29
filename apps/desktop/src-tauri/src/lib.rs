@@ -126,15 +126,24 @@ async fn identity_create(
     Ok(info)
 }
 
+fn stored_identity_exists() -> Result<bool, String> {
+    let keystore = SystemKeystore::default();
+    Ok(keystore
+        .get("identity-v1")
+        .map_err(|e| e.to_string())?
+        .is_some()
+        || keystore
+            .get("identity-backup")
+            .map_err(|e| e.to_string())?
+            .is_some())
+}
+
 #[tauri::command]
 async fn identity_create_keystore(
     app: tauri::AppHandle,
     state: State<'_, SessionState>,
 ) -> Result<IdentityInfo, String> {
-    let existed = SystemKeystore::default()
-        .get("identity-backup")
-        .map_err(|e| e.to_string())?
-        .is_some();
+    let existed = stored_identity_exists()?;
     let provisioned = provision_with_keystore(&app)?;
     let info = info_of(
         &provisioned.identity,
@@ -158,11 +167,7 @@ async fn identity_unlock_keystore(
     app: tauri::AppHandle,
     state: State<'_, SessionState>,
 ) -> Result<IdentityInfo, String> {
-    let existed = SystemKeystore::default()
-        .get("identity-backup")
-        .map_err(|e| e.to_string())?
-        .is_some();
-    if !existed {
+    if !stored_identity_exists()? {
         return Err("no identity stored in the system keystore yet".to_owned());
     }
     let provisioned = provision_with_keystore(&app)?;
@@ -173,6 +178,18 @@ async fn identity_unlock_keystore(
         session.provisioned = Some(provisioned);
     }
     Ok(info)
+}
+
+#[tauri::command]
+fn identity_forget(state: State<'_, SessionState>) -> Result<(), String> {
+    let _guard = PROVISION_LOCK.lock().unwrap();
+    selo_client::forget_identity(&SystemKeystore::default()).map_err(|e| e.to_string())?;
+    let mut session = state.0.lock().unwrap();
+    session.identity = None;
+    session.provisioned = None;
+    session.aliases.clear();
+    session.grants.clear();
+    Ok(())
 }
 
 #[tauri::command]
@@ -686,6 +703,7 @@ pub fn run() {
             identity_unlock,
             identity_create_keystore,
             identity_unlock_keystore,
+            identity_forget,
             identity_restore_mnemonic,
             alias_create,
             grant_issue,

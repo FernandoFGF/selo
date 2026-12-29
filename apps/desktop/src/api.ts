@@ -49,6 +49,10 @@ export function identityUnlockKeystore(): Promise<IdentityInfo> {
   return invoke<IdentityInfo>("identity_unlock_keystore", {});
 }
 
+export function identityForget(): Promise<void> {
+  return invoke<void>("identity_forget", {});
+}
+
 export function identityRestoreMnemonic(words: string): Promise<IdentityInfo> {
   return invoke<IdentityInfo>("identity_restore_mnemonic", { words });
 }
