@@ -515,6 +515,13 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* la pantalla de inicio se ve entera y grande, con solo
     crear/restaurar. ✅ Siguiente: SSE en la app y bandeja persistente.
 
+- [x] **S35 — Fase 4 (rodaja 9): altura sí, anchura no.** (2026-12-29)
+  - [x] Corrección sobre S34: la ventana vuelve a 800 de ancho (tarjeta de
+    acceso estrecha, 520px) y crece solo en alto: 800×920 (mín. 720×640), para
+    que la pantalla de inicio se vea entera sin ensanchar.
+  - *Hecho cuando:* el inicio se ve completo en una ventana alta y estrecha.
+    ✅ Siguiente: SSE en la app y bandeja persistente.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -570,4 +577,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S31 | Fase 4 rodaja 5: onboarding de cuenta simple (crear → guardada en keystore → reabrir sin escribir nada; palabras visibles una vez y borradas) + recuperación automática del almacén ilegible (archivado, provisiones serializadas); siguiente: SSE en la app y bandeja persistente | `1c0ab8e` |
 | 2026-12-29 | S32 | Fase 4 rodaja 6: sesión persistente real — identidad en keystore independiente de la clave del almacén (migración legado, error claro si es ilegible, restauración por frase como autoridad), «cerrar sesión en este dispositivo» y recarga de alias tras el auto-unlock; siguiente: SSE en la app y bandeja persistente | `327dfd0` |
 | 2026-12-29 | S33 | Fase 4 rodaja 7: pantalla de acceso al abrir (crear cuenta o 24 palabras; entra sola si hay sesión guardada), palabras visibles una vez tras crear, usuario en la esquina superior con desplegable y cierre de sesión que vuelve a la pantalla de acceso; fuera la pestaña de Onboarding; siguiente: SSE en la app y bandeja persistente | `72dfffa` |
-| 2026-12-29 | S34 | Fase 4 rodaja 8: pantalla de acceso más grande y sin recorte (scroll + ventana 1100×780) y fuera el botón redundante «Unlock saved account» (el desbloqueo guardado es automático; quedan crear o restaurar con palabras); siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S34 | Fase 4 rodaja 8: pantalla de acceso más grande y sin recorte (scroll + ventana 1100×780) y fuera el botón redundante «Unlock saved account» (el desbloqueo guardado es automático; quedan crear o restaurar con palabras); siguiente: SSE en la app y bandeja persistente | `638d316` |
+| 2026-12-29 | S35 | Fase 4 rodaja 9: corrección de S34 — altura sí, anchura no: ventana 800×920 y tarjeta de acceso estrecha (520px); siguiente: SSE en la app y bandeja persistente | — |
