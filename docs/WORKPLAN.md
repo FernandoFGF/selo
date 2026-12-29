@@ -320,6 +320,23 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* blobs viven en S3 y la retención borra lo entregado/caducado. ✅
     Siguiente: streaming SSE, atestación DNS `_selo` y trait `AdmissionProvider`.
 
+- [x] **S23 — Fase 3 (rodaja 5): SSE, DNS `_selo` y `AdmissionProvider`.** (2026-12-29)
+  - [x] Trait `AdmissionProvider` en `selo-relay/src/admission.rs`: proveedores
+    `grants` y `contact_requests` extraídos del handler con la misma semántica
+    (cuota/challenge devueltos como resultado para persistir); selección por `kind`.
+  - [x] Atestación DNS en el relay: resolución `_selo.<dominio>` TXT con
+    `hickory-resolver` (configuración del sistema) antes de decidir; los grantees
+    `domain`/`bridge` solo entregan si alguna registro atestigua clave+relay.
+    En tests se inyectan registros vía `set_test_txt_records`.
+  - [x] `GET /events?stream=1`: streaming SSE real (`text/event-stream`, heartbeat 15 s)
+    sobre el mismo estado; el long-poll JSON sigue siendo el comportamiento por defecto.
+  - [x] Tests: grantee de dominio con/sin atestación (202 vs 403) y SSE por TCP real
+    recibiendo el evento del mensaje. Puertas en verde (39 tests, deny/audit sobre
+    317 dependencias).
+  - *Hecho cuando:* admisión tipada con atestación DNS y eventos en streaming. ✅
+    Siguiente: rate limiting/límites, config TOML + imagen Docker de `selod`,
+    logs/métricas y tests de integración ampliados.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -363,4 +380,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S19 | Fase 3 rodaja 1: `selod` (axum) con descubrimiento/política/grants/revocaciones/usage en memoria + `docker-compose.yml` (Postgres/MinIO, sin validar con Docker: no instalado); siguiente: persistencia Postgres + auth RFC 9421 | `ca76898` |
 | 2026-12-29 | S20 | Fase 3 rodaja 2: auth RFC 9421 con roles + `POST /v1/messages` (admisión PoW/grants, cuota atómica, idempotencia, clasificación legacy), inbox/events y blobs en memoria; siguiente: persistencia Postgres/S3 (requiere instalar Docker) | `4de8c80` |
 | 2026-12-29 | S21 | Fase 3 rodaja 3: Docker verificado (OrbStack), compose levantado (Postgres + RustFS S3; MinIO retirado upstream en 2026) y persistencia Postgres (sqlx, migraciones, hidratación + write-through); siguiente: blobs a S3, retención/janitor, SSE, DNS `_selo` | `7ac84dc` |
-| 2026-12-29 | S22 | Fase 3 rodaja 4: blobs a S3 (cliente SigV4 propio contra RustFS real) + janitor de retención (entregados/caducados, huérfanos, retos); siguiente: SSE en streaming, DNS `_selo`, `AdmissionProvider` | — |
+| 2026-12-29 | S22 | Fase 3 rodaja 4: blobs a S3 (cliente SigV4 propio contra RustFS real) + janitor de retención (entregados/caducados, huérfanos, retos); siguiente: SSE en streaming, DNS `_selo`, `AdmissionProvider` | `9ab8543` |
+| 2026-12-29 | S23 | Fase 3 rodaja 5: trait `AdmissionProvider` (grants/contact_requests), atestación DNS `_selo` con hickory y SSE en streaming (`?stream=1`); siguiente: rate limiting, config/imagen Docker, logs/métricas | — |

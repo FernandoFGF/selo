@@ -14,6 +14,7 @@
 //! deferred (grantee key matching is enforced here).
 //! The relay never sees plaintext and never handles money (ADR-0003).
 
+pub mod admission;
 pub mod auth;
 pub mod s3;
 
@@ -34,10 +35,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 
 use selo_core::base32::{decode, decode_alias_id, encode as base32_encode};
-use selo_core::{
-    AliasPolicy, ClearHeader, Envelope, Grant, Grantee, MessageKind, Provenance, Revocation,
-    pow_valid,
-};
+use selo_core::{AliasPolicy, ClearHeader, Envelope, Grant, Grantee, MessageKind, Revocation};
 
 /// A stored PoW challenge (RFC-0004 §4.2).
 struct Challenge {
@@ -92,6 +90,7 @@ pub struct AppState {
     pool: Option<sqlx::PgPool>,
     s3: Option<Arc<S3Client>>,
     ttl_secs: u64,
+    test_txt_records: Option<HashMap<String, Vec<String>>>,
 }
 
 impl AppState {
@@ -105,7 +104,14 @@ impl AppState {
             pool: None,
             s3: None,
             ttl_secs: 30 * 86_400,
+            test_txt_records: None,
         }
+    }
+
+    /// Injects canned `_selo.<domain>` TXT records (tests/demo only;
+    /// production resolution goes through DNS in `resolve_attestation_txt`).
+    pub fn set_test_txt_records(&mut self, records: HashMap<String, Vec<String>>) {
+        self.test_txt_records = Some(records);
     }
 
     /// Enables S3 blob storage (ensures the bucket exists first).
@@ -148,6 +154,7 @@ impl AppState {
             pool: Some(pool),
             s3: None,
             ttl_secs: 30 * 86_400,
+            test_txt_records: None,
         };
         state.hydrate().await?;
         Ok(state)
@@ -668,6 +675,38 @@ pub async fn run_janitor(state: &AppState) -> Result<(), Box<dyn std::error::Err
         }
     }
     Ok(())
+}
+
+/// Resolves `_selo.<domain>` TXT records for attestation checks.
+/// Test/demo injection wins when set; otherwise live DNS via
+/// hickory-resolver (system configuration). Any failure yields no
+/// records, which fails attestation for domain/bridge grantees.
+async fn resolve_attestation_txt(state: &AppState, domain: &str) -> Vec<String> {
+    if let Some(map) = &state.test_txt_records {
+        return map.get(domain).cloned().unwrap_or_default();
+    }
+    let resolver = match hickory_resolver::TokioResolver::builder_tokio().and_then(|b| b.build()) {
+        Ok(resolver) => resolver,
+        Err(_) => return Vec::new(),
+    };
+    let name = format!("_selo.{domain}");
+    match resolver.txt_lookup(&name).await {
+        Ok(lookup) => lookup
+            .answers()
+            .iter()
+            .filter_map(|record| match &record.data {
+                hickory_resolver::proto::rr::RData::TXT(txt) => Some(
+                    txt.txt_data
+                        .iter()
+                        .map(|segment| String::from_utf8_lossy(segment))
+                        .collect::<Vec<_>>()
+                        .join(""),
+                ),
+                _ => None,
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 fn internal_error() -> Response {
@@ -1220,6 +1259,31 @@ async fn submit_message(
     let now = auth::now_unix();
     let envelope_sha = sha256(&envelope_bytes);
 
+    // Resolve the grantee domain's attestation records before locking
+    // (DNS is async I/O; the decision itself is under the write lock).
+    let txt_records: Vec<String> = if header.kind == MessageKind::Message {
+        let grantee_domain = {
+            let aliases = state.aliases.read().await;
+            header.grant_id.and_then(|gid| {
+                aliases
+                    .get(&header.alias_id)
+                    .and_then(|stored| stored.grants.get(&gid))
+                    .and_then(|grant| match &grant.grantee {
+                        Grantee::Domain { domain, .. } | Grantee::Bridge { domain, .. } => {
+                            Some(domain.clone())
+                        }
+                        Grantee::Key { .. } => None,
+                    })
+            })
+        };
+        match grantee_domain {
+            Some(domain) => resolve_attestation_txt(&state, &domain).await,
+            None => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+
     // The write lock spans idempotency, quota counters, challenge
     // consumption and insertion: one atomic decision (RFC-0004 §4.3).
     let mut aliases = state.aliases.write().await;
@@ -1298,144 +1362,22 @@ async fn submit_message(
         }
     }
 
-    let mut usage_update: Option<([u8; 32], u64, u64)> = None;
-    let mut consumed_challenge: Option<[u8; 32]> = None;
-    let space: String = match header.kind {
-        MessageKind::Message => {
-            let Some(grant_id) = header.grant_id else {
-                return error(StatusCode::FORBIDDEN, "grant_invalid");
-            };
-            let Some(grant) = stored.grants.get(&grant_id).cloned() else {
-                return error(StatusCode::FORBIDDEN, "grant_invalid");
-            };
-            if grant.verify().is_err()
-                || grant.alias_id != header.alias_id
-                || grant.issuer_pub != stored.policy.sign_pub
-                || grant.domain != header.domain
-                || grant.relay != stored.policy.relay_url
-            {
-                return error(StatusCode::FORBIDDEN, "grant_invalid");
-            }
-            if !stored.policy.accepted_categories.contains(&grant.category) {
-                return error(StatusCode::FORBIDDEN, "category_not_allowed");
-            }
-            if now + 300 < grant.not_before || now > grant.not_after {
-                return error(StatusCode::FORBIDDEN, "grant_expired");
-            }
-            if stored.revocations.contains(&grant_id) {
-                return error(StatusCode::FORBIDDEN, "grant_revoked");
-            }
-            let grantee_pub = match &grant.grantee {
-                Grantee::Key { pubkey } => *pubkey,
-                Grantee::Domain { key, .. } => *key,
-                Grantee::Bridge { key, .. } => *key,
-            };
-            if auth_pub != Some(grantee_pub) {
-                return error(StatusCode::UNAUTHORIZED, "authentication_failed");
-            }
-            let Some(sig) = envelope.sender_signature else {
-                return error(StatusCode::FORBIDDEN, "grant_invalid");
-            };
-            if selo_core::verify_sender(header, &envelope.ciphertext, &grantee_pub, &sig).is_err() {
-                return error(StatusCode::FORBIDDEN, "grant_invalid");
-            }
-
-            // Legacy-bridge provenance classification (RFC-0002 §5).
-            let mut assigned = grant.category.as_str().to_owned();
-            if let Some(Provenance::LegacyBridge(prov)) = &header.provenance {
-                let eligible = matches!(&grant.grantee, Grantee::Bridge { domain, key } if *domain == prov.bridge_domain && *key == grantee_pub)
-                    && prov.verify_signature(&grantee_pub).is_ok()
-                    && prov.dmarc == "pass"
-                    && (prov.spf == "pass" || prov.dkim == "pass")
-                    && grant.constraints.delegation.as_ref().is_some_and(|d| {
-                        d.legacy_senders.iter().any(|addr| {
-                            sha256(addr.to_lowercase().as_bytes()) == prov.legacy_from_hash
-                        })
-                    });
-                if !eligible {
-                    assigned = "Quarantine".to_owned();
-                }
-            }
-
-            // Quota: atomic period counter + rolling daily rate.
-            let Some((period_start, period_len)) = period_bounds(&grant, now) else {
-                return error(StatusCode::FORBIDDEN, "grant_invalid");
-            };
-            let count = stored
-                .usage_periods
-                .get(&(grant_id, period_start))
-                .copied()
-                .unwrap_or(0);
-            if count >= grant.constraints.max_messages {
-                return error_details(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "quota_exceeded",
-                    json!({"reset_at": period_start + period_len}),
-                );
-            }
-            let timestamps = stored.grant_timestamps.entry(grant_id).or_default();
-            timestamps.retain(|ts| *ts + 86_400 > now);
-            if timestamps.len() as u64 >= grant.constraints.rate_per_day {
-                let reset_at = timestamps.first().copied().unwrap_or(now) + 86_400;
-                return error_details(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "quota_exceeded",
-                    json!({"reset_at": reset_at}),
-                );
-            }
-            if let Some(max_bytes) = grant.constraints.max_message_bytes
-                && header.content_size > max_bytes
-            {
-                return error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
-            }
-            *stored
-                .usage_periods
-                .entry((grant_id, period_start))
-                .or_insert(0) += 1;
-            usage_update = Some((grant_id, period_start, count + 1));
-            timestamps.push(now);
-            assigned
-        }
-        MessageKind::ContactRequest => {
-            match &stored.policy.admission {
-                selo_core::Admission::GrantsOnly => {
-                    return error(StatusCode::CONFLICT, "admission_required");
-                }
-                selo_core::Admission::Extension { .. } => {
-                    return error(StatusCode::CONFLICT, "extension_required");
-                }
-                selo_core::Admission::ContactRequests { .. } => {}
-            }
-            let Some(admission) = &header.admission else {
-                return error(StatusCode::CONFLICT, "admission_required");
-            };
-            let Some(challenge) = stored.challenges.get(&admission.challenge_id) else {
-                return error(StatusCode::GONE, "pow_expired");
-            };
-            if now > challenge.expires_at {
-                return error(StatusCode::GONE, "pow_expired");
-            }
-            if challenge.used {
-                return error(StatusCode::FORBIDDEN, "pow_invalid");
-            }
-            let Some(solution) = pow_solution else {
-                return error(StatusCode::CONFLICT, "admission_required");
-            };
-            if !pow_valid(
-                &admission.challenge_id,
-                &header.alias_id,
-                solution,
-                challenge.difficulty,
-            ) {
-                return error(StatusCode::FORBIDDEN, "pow_invalid");
-            }
-            if let Some(ch) = stored.challenges.get_mut(&admission.challenge_id) {
-                ch.used = true;
-            }
-            consumed_challenge = Some(admission.challenge_id);
-            "Quarantine".to_owned()
+    let outcome = {
+        let ctx = admission::AdmissionContext {
+            envelope: &envelope,
+            auth_pub,
+            pow_solution,
+            now,
+            txt_records: &txt_records,
+        };
+        match admission::provider_for(header.kind).decide(stored, &ctx) {
+            Ok(outcome) => outcome,
+            Err(resp) => return resp,
         }
     };
+    let space = outcome.space;
+    let usage_update = outcome.usage_update;
+    let consumed_challenge = outcome.consumed_challenge;
 
     // Associate blobs with this alias, then insert the message.
     {
@@ -1610,6 +1552,46 @@ async fn events(
         return error(StatusCode::BAD_REQUEST, "invalid_object");
     };
     let timeout = timeout.min(30);
+    // `?stream=1` upgrades to a Server-Sent Events stream (RFC-0004 §4.4);
+    // without it this handler long-polls and returns JSON once, as before.
+    if query.get("stream").map(|s| s == "1").unwrap_or(false) {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        let stream = futures::stream::unfold(
+            (state.clone(), alias_id, since),
+            |(st, aid, cursor)| async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    let found = {
+                        let aliases = st.aliases.read().await;
+                        match aliases.get(&aid) {
+                            None => return None,
+                            Some(stored) => stored
+                                .messages
+                                .iter()
+                                .filter(|m| m.seq > cursor)
+                                .map(|m| (m.seq, m.space.clone(), m.kind.clone()))
+                                .min_by_key(|(seq, _, _)| *seq),
+                        }
+                    };
+                    let Some((seq, space, kind)) = found else {
+                        continue;
+                    };
+                    let event = Event::default()
+                        .event("message")
+                        .json_data(json!({"seq": seq, "space": space, "kind": kind}))
+                        .ok()?;
+                    return Some((Ok::<_, std::convert::Infallible>(event), (st, aid, seq)));
+                }
+            },
+        );
+        return Sse::new(stream)
+            .keep_alive(
+                KeepAlive::new()
+                    .interval(std::time::Duration::from_secs(15))
+                    .text("heartbeat"),
+            )
+            .into_response();
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
     loop {
         let collected: Vec<JsonValue> = {

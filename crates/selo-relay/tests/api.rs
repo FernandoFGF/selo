@@ -911,3 +911,253 @@ async fn s3_blob_roundtrip_when_configured() {
 
     client.delete_object(&blob_text).await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn domain_grantee_requires_dns_attestation() {
+    let (alias_id, derived, key) = fixture();
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&[12u8; 32]);
+    let sender_pub = sender_key.verifying_key().to_bytes();
+
+    let mut state = AppState::new("relay.example");
+    state.set_test_txt_records(std::collections::HashMap::from([(
+        "shop.example".to_owned(),
+        vec![format!(
+            "v=selo; key={}; relay=https://relay.example",
+            selo_core::base32::encode(&sender_pub)
+        )],
+    )]));
+    let app = router(state.clone());
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        signed_policy(alias_id, &derived, &key, 1)
+            .to_bytes()
+            .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let grant = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Domain {
+            domain: "shop.example".to_owned(),
+            key: sender_pub,
+        },
+        Category::Documents,
+        GrantConstraints {
+            max_messages: 10,
+            period_days: 30,
+            rate_per_day: 10,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        1_767_225_600,
+        1_798_761_600,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        grant.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let build = |message_id: [u8; 16]| {
+        let mut header = selo_core::ClearHeader {
+            message_id,
+            alias_id,
+            domain: "relay.example".to_owned(),
+            created_at: now_unix(),
+            expires_at: None,
+            kind: selo_core::MessageKind::Message,
+            content_size: 0,
+            grant_id: Some(grant.grant_id),
+            provenance: None,
+            admission: None,
+            blobs: vec![],
+        };
+        let payload = selo_core::Payload {
+            sender: selo_core::Sender::Domain {
+                domain: "shop.example".to_owned(),
+                key: sender_pub,
+                display: None,
+            },
+            subject: "Domain hello".to_owned(),
+            text: "hi".to_owned(),
+            html_sanitized: None,
+            attachments: vec![],
+            thread_id: None,
+            reply_to: None,
+            created_at: now_unix(),
+            legacy: None,
+        };
+        let mut envelope = seal_test_envelope(&mut header, &payload, [1u8; 16], derived.agree_pub);
+        envelope.sender_signature =
+            Some(selo_core::sign_sender(&header, &envelope.ciphertext, &sender_key).unwrap());
+        submission_bytes(&envelope, None)
+    };
+
+    // With the TXT record injected, attestation passes.
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        build([71u8; 16]),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "body: {}",
+        String::from_utf8_lossy(&body)
+    );
+
+    // Without it (fresh router state, same store), attestation fails.
+    let mut state_no_records = state.clone();
+    state_no_records.set_test_txt_records(std::collections::HashMap::new());
+    let app2 = router(state_no_records);
+    let (status, body) =
+        request_signed(app2, "POST", "/v1/messages", build([72u8; 16]), &sender_key).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body).contains("grant_invalid"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_sse_streams_existing_message() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (alias_id, derived, key) = fixture();
+    let state = AppState::new("relay.example");
+    let app = router(state.clone());
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        signed_policy(alias_id, &derived, &key, 1)
+            .to_bytes()
+            .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    let sender_pub = sender_key.verifying_key().to_bytes();
+    let grant = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Key { pubkey: sender_pub },
+        Category::Documents,
+        GrantConstraints {
+            max_messages: 10,
+            period_days: 30,
+            rate_per_day: 10,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        1_767_225_600,
+        1_798_761_600,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        grant.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let mut header = selo_core::ClearHeader {
+        message_id: [81u8; 16],
+        alias_id,
+        domain: "relay.example".to_owned(),
+        created_at: now_unix(),
+        expires_at: None,
+        kind: selo_core::MessageKind::Message,
+        content_size: 0,
+        grant_id: Some(grant.grant_id),
+        provenance: None,
+        admission: None,
+        blobs: vec![],
+    };
+    let payload = selo_core::Payload {
+        sender: selo_core::Sender::Key {
+            pubkey: sender_pub,
+            display: None,
+        },
+        subject: "SSE hello".to_owned(),
+        text: "hi".to_owned(),
+        html_sanitized: None,
+        attachments: vec![],
+        thread_id: None,
+        reply_to: None,
+        created_at: now_unix(),
+        legacy: None,
+    };
+    let mut envelope = seal_test_envelope(&mut header, &payload, [1u8; 16], derived.agree_pub);
+    envelope.sender_signature =
+        Some(selo_core::sign_sender(&header, &envelope.ciphertext, &sender_key).unwrap());
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        submission_bytes(&envelope, None),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    // Serve the same router on a real socket and read the SSE stream raw.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let uri = format!("/v1/aliases/{alias_text}/events?since=0&stream=1");
+    let headers = sign_headers("GET", &uri, &[], &key);
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut request_text = format!("GET {uri} HTTP/1.1\r\n");
+    for (name, value) in &headers {
+        request_text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request_text.push_str("\r\n");
+    stream.write_all(request_text.as_bytes()).await.unwrap();
+
+    let mut received = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !received.contains("\"seq\":1") && tokio::time::Instant::now() < deadline {
+        let mut buf = [0u8; 1024];
+        match tokio::time::timeout(std::time::Duration::from_millis(500), stream.read(&mut buf))
+            .await
+        {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => received.push_str(&String::from_utf8_lossy(&buf[..n])),
+            _ => {}
+        }
+    }
+    server.abort();
+    assert!(
+        received.contains("event: message"),
+        "stream was: {received}"
+    );
+    assert!(received.contains("\"seq\":1"), "stream was: {received}");
+}

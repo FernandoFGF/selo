@@ -88,8 +88,8 @@ revocar" con datos de ejemplo sin explicación previa.
 - [x] `Revocation`: firma y verificación (S16; la idempotencia es semántica de
       almacenamiento del relay, Fase 3).
 - [x] Attestation de dominio `_selo.<dominio>` (S17: parseo TXT estricto y verificación
-      de coincidencia clave/relay, incl. rotación solapada; la resolución DNS vive en
-      cliente/relay).
+      de coincidencia clave/relay, incl. rotación solapada; resolución DNS en cliente
+      y relay ✅ S23).
 - [x] `Envelope`: cabecera clara, cifrado de contenido, envoltura HPKE por dispositivo,
       firma, apertura; `ContactRequest` como `kind` (S16; admisión PoW en Fase 3).
 - [x] Respaldo cifrado (Argon2id + XChaCha20-Poly1305) (S17, formato `SELOBAK1` con
@@ -113,7 +113,7 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 - [x] Modelo de datos (migraciones `sqlx`): `aliases`, `grants`, `revocations`, `usage`,
       `challenges`, `messages`, `blobs` (S21; blobs a S3 en S22).
 - [x] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
-      temporal, claves de alias y `grantee` (S20; atestación DNS de grantees pendiente).
+      temporal, claves de alias y `grantee` (S20; atestación DNS de grantees ✅ S23).
 - [x] `POST /v1/aliases`, `POST/GET policy`, `GET /.well-known/selo` (S19, en memoria;
       invitación/límite y autenticación RFC 9421 en la siguiente rodaja).
 - [x] `POST /v1/messages`: validaciones (tamaño → firma → permiso → revocación → categoría
@@ -123,7 +123,7 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 - [x] Contador de cuota atómico por permiso y periodo; `GET /usage` (S19–S20; atómico
       bajo el lock de escritura del alias, en memoria).
 - [x] `GET /inbox` paginado + `GET /events` (S20: inbox dCBOR paginado y long-poll
-      básico; streaming SSE completo pendiente).
+      básico; streaming SSE con `?stream=1` ✅ S23).
 - [x] `POST /grants`, `POST /revocations` (idempotentes, firmados) (S19; efecto
       inmediato al entregar mensajes llega con `POST /messages`).
 - [x] Blobs: `POST/GET /v1/blobs` (autorización ✅ S20; almacenamiento S3 RustFS y TTL
@@ -135,8 +135,8 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 - [ ] Tests de integración con Postgres real: flujo feliz, permiso caducado/revocado, cuota
       agotada, categoría incorrecta, replay, PoW inválido/caducado, cuerpo enorme, firma
       inválida.
-- [ ] Trait `AdmissionProvider` con implementaciones `grants` y `contact_requests` (sin
-      extensiones de pago).
+- [x] Trait `AdmissionProvider` con implementaciones `grants` y `contact_requests` (sin
+      extensiones de pago) (S23; registro/configuración de proveedores externos pendiente).
 
 **Criterio de salida:** dos instancias de CLI en máquinas distintas intercambian mensajes
 cifrados a través de `selod`; revocar un permiso bloquea el siguiente envío; una solicitud
