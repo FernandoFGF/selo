@@ -168,6 +168,25 @@ async fn identity_unlock_keystore(
 }
 
 #[tauri::command]
+async fn identity_restore_mnemonic(
+    app: tauri::AppHandle,
+    words: String,
+    state: State<'_, SessionState>,
+) -> Result<IdentityInfo, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let provisioned =
+        selo_client::provision_identity_from_mnemonic(&SystemKeystore::default(), &dir.join("store.db"), &words)
+            .map_err(|e| e.to_string())?;
+    let info = info_of(&provisioned.identity, None, Vec::new())?;
+    {
+        let mut session = state.0.lock().unwrap();
+        session.identity = None;
+        session.provisioned = Some(provisioned);
+    }
+    Ok(info)
+}
+
+#[tauri::command]
 async fn identity_unlock(
     passphrase: String,
     backup: Vec<u8>,
@@ -569,6 +588,7 @@ pub fn run() {
             identity_unlock,
             identity_create_keystore,
             identity_unlock_keystore,
+            identity_restore_mnemonic,
             alias_create,
             grant_issue,
             relay_register_alias,

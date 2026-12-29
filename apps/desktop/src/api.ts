@@ -47,6 +47,10 @@ export function identityUnlockKeystore(): Promise<IdentityInfo> {
   return invoke<IdentityInfo>("identity_unlock_keystore", {});
 }
 
+export function identityRestoreMnemonic(words: string): Promise<IdentityInfo> {
+  return invoke<IdentityInfo>("identity_restore_mnemonic", { words });
+}
+
 export function aliasCreate(label: string, domain?: string): Promise<AliasInfo> {
   return invoke<AliasInfo>("alias_create", { label, domain: domain ?? null });
 }

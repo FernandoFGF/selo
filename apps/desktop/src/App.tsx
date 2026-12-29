@@ -6,6 +6,7 @@ import {
   grantIssue,
   identityCreate,
   identityCreateKeystore,
+  identityRestoreMnemonic,
   identityUnlock,
   identityUnlockKeystore,
   relayFetchInbox,
@@ -50,6 +51,14 @@ const NAV: { key: View; label: string }[] = [
   { key: "settings", label: "Settings" },
 ];
 
+function storedValue(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 const SPACES: Exclude<Space, "Quarantine">[] = [
   "Personal",
   "Documents",
@@ -85,9 +94,11 @@ function App() {
   const [composeTo, setComposeTo] = useState(initialGrants[0].id);
   const [composeSubject, setComposeSubject] = useState("");
   const [composeBody, setComposeBody] = useState("");
-  const [relayUrl, setRelayUrl] = useState("https://relay.example");
-  const [language, setLanguage] = useState("en");
-  const [dark, setDark] = useState(false);
+  const [relayUrl, setRelayUrl] = useState(() =>
+    storedValue("selo.relayUrl", "https://relay.example"),
+  );
+  const [language, setLanguage] = useState(() => storedValue("selo.language", "en"));
+  const [dark, setDark] = useState(() => storedValue("selo.dark", "false") === "true");
   const [passphrase, setPassphrase] = useState("");
   const [identityInfo, setIdentityInfo] = useState<IdentityInfo | null>(null);
   const [backupText, setBackupText] = useState("");
@@ -100,13 +111,27 @@ function App() {
   const [grantDomain, setGrantDomain] = useState("shop.example");
   const [grantPub, setGrantPub] = useState("");
   const [grantCategory, setGrantCategory] = useState("documents");
-  const [relayAliasId, setRelayAliasId] = useState("");
+  const [relayAliasId, setRelayAliasId] = useState(() =>
+    storedValue("selo.relayAliasId", ""),
+  );
+  const [recoveryText, setRecoveryText] = useState("");
   const [relayGrantId, setRelayGrantId] = useState("");
   const [relayToDeviceId, setRelayToDeviceId] = useState("");
   const [relayToEncPub, setRelayToEncPub] = useState("");
   const [relaySubject, setRelaySubject] = useState("");
   const [relayText, setRelayText] = useState("");
   const [realInbox, setRealInbox] = useState<OpenedMessageInfo[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("selo.relayUrl", relayUrl);
+      localStorage.setItem("selo.language", language);
+      localStorage.setItem("selo.dark", String(dark));
+      localStorage.setItem("selo.relayAliasId", relayAliasId);
+    } catch {
+      /* storage unavailable (tests/SSR): settings stay in-memory */
+    }
+  }, [relayUrl, language, dark, relayAliasId]);
 
   useEffect(() => {
     sessionSnapshot()
@@ -158,6 +183,17 @@ function App() {
       setBackupText(bytesToBase64(info.backup));
       setBackendError("");
       setNotice("Identity created (real, local). Save the recovery kit and backup.");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleRestoreMnemonic() {
+    try {
+      const info = await identityRestoreMnemonic(recoveryText);
+      setIdentityInfo(info);
+      setBackendError("");
+      setNotice("Identity restored from recovery words (real, local).");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -858,7 +894,23 @@ function App() {
                 device_enc_pub <code>{identityInfo.device_enc_pub}</code>
               </p>
             )}
-            <h3>Unlock identity</h3>
+            <h3>Recover with your 24 words</h3>
+            <p>
+              Restores your root identity on this device (with fresh device
+              keys). Only on a device you trust.
+            </p>
+            <div className="form">
+              <textarea
+                rows={3}
+                value={recoveryText}
+                onChange={(e) => setRecoveryText(e.currentTarget.value)}
+                placeholder="word1 word2 … word24"
+              />
+              <button type="button" onClick={() => void handleRestoreMnemonic()}>
+                Restore from recovery words
+              </button>
+            </div>
+            <h3>Unlock with passphrase backup (advanced)</h3>
             <div className="form">
               <label>
                 Backup (base64)

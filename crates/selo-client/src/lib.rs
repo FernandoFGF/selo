@@ -354,20 +354,24 @@ pub struct ProvisionedClient {
 /// store: the store key and the encrypted identity backup live in the OS
 /// keystore, so unlocking needs no pasted secrets — the OS prompts once
 /// per app access as configured there.
+fn get_or_create_store_key(keystore: &dyn Keystore) -> Result<[u8; 32]> {
+    match keystore.get("store-key")? {
+        Some(bytes) => bytes
+            .try_into()
+            .map_err(|_| ClientError::Keystore("bad store key length".to_owned())),
+        None => {
+            let key = random_array::<32>();
+            keystore.set("store-key", &key)?;
+            Ok(key)
+        }
+    }
+}
+
 pub fn provision_identity(
     keystore: &dyn Keystore,
     store_path: &std::path::Path,
 ) -> Result<ProvisionedClient> {
-    let store_key: [u8; 32] = match keystore.get("store-key")? {
-        Some(bytes) => bytes
-            .try_into()
-            .map_err(|_| ClientError::Keystore("bad store key length".to_owned()))?,
-        None => {
-            let key = random_array::<32>();
-            keystore.set("store-key", &key)?;
-            key
-        }
-    };
+    let store_key: [u8; 32] = get_or_create_store_key(keystore)?;
     // The keystore already protects these values; the backup passphrase
     // derived from the store key keeps the blob format identical to the
     // CLI flow (defense in depth if a keystore value is ever exported).
@@ -376,6 +380,48 @@ pub fn provision_identity(
         Some(blob) => Identity::unlock(&blob, &backup_passphrase)?,
         None => {
             let (identity, blob) = Identity::create_random(&backup_passphrase)?;
+            keystore.set("identity-backup", &blob)?;
+            identity
+        }
+    };
+    let store = LocalStore::open(store_path, &store_key)?;
+    Ok(ProvisionedClient { identity, store })
+}
+
+/// Like [`provision_identity`], but restores the identity from its
+/// 24-word recovery phrase instead of a stored backup: a fresh device
+/// key pair is generated (device keys are never derived from the
+/// mnemonic) and the resulting identity is saved to the keystore.
+/// If a backup already exists it is unlocked and its mnemonic must
+/// match the supplied phrase.
+pub fn provision_identity_from_mnemonic(
+    keystore: &dyn Keystore,
+    store_path: &std::path::Path,
+    mnemonic: &str,
+) -> Result<ProvisionedClient> {
+    // Validate phrase (words + checksum) and normalize whitespace.
+    let entropy = mnemonic_to_entropy(mnemonic)?;
+    let normalized = mnemonic_from_entropy(&entropy)?;
+    let store_key: [u8; 32] = get_or_create_store_key(keystore)?;
+    let backup_passphrase = hex_encode(&store_key);
+    let identity = match keystore.get("identity-backup")? {
+        Some(blob) => {
+            let existing = Identity::unlock(&blob, &backup_passphrase)?;
+            if existing.mnemonic != normalized {
+                return Err(ClientError::Keystore(
+                    "recovery phrase does not match the stored identity".to_owned(),
+                ));
+            }
+            existing
+        }
+        None => {
+            let identity = Identity {
+                mnemonic: normalized,
+                device_id: random_array(),
+                device_sign_seed: random_array(),
+                device_agree_seed: random_array(),
+            };
+            let blob = identity.encrypt(&backup_passphrase, random_array(), random_array())?;
             keystore.set("identity-backup", &blob)?;
             identity
         }
@@ -428,6 +474,15 @@ mod tests {
         let second = provision_identity(&ks, &path).unwrap();
         assert_eq!(second.identity.identity_id().unwrap(), identity_id);
         assert_eq!(second.store.list_aliases().unwrap().len(), 1);
+        let phrase = second.identity.mnemonic.clone();
+        drop(second);
+        // Recovery from the phrase matches the stored identity; a
+        // different phrase is rejected instead of overwriting it.
+        let restored = provision_identity_from_mnemonic(&ks, &path, &phrase).unwrap();
+        assert_eq!(restored.identity.identity_id().unwrap(), identity_id);
+        drop(restored);
+        let other = mnemonic_from_entropy(&[8u8; 32]).unwrap();
+        assert!(provision_identity_from_mnemonic(&ks, &path, &other).is_err());
         let _ = std::fs::remove_file(&path);
     }
 
