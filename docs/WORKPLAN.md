@@ -552,6 +552,26 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* crear cuenta una vez y reabrir entra directo a esa cuenta
     hasta cerrar sesión, recompile lo que se recompiles. ✅ Siguiente: SSE.
 
+- [x] **S38 — Fase 4 (rodaja 12): fuera el 401 al registrar y borrar alias.** (2026-12-29)
+  - [x] Causa del `401 authentication_failed` al registrar: el relay
+    reconstruía `@target-uri` con esquema `https` por defecto, pero `selod`
+    sirve HTTP plano y el cliente firma `http://…` (los tests lo ocultaban
+    fijando el esquema a mano). Default del relay ahora `http` (detrás de un
+    terminador TLS: `X-Forwarded-Proto` o `SELO_PUBLIC_SCHEME=https`, ya
+    soportado); compose lo fija explícito y la demo firma contra su URL real.
+    Los tests del relay que simulan un relay público TLS fijan `https` en su
+    helper de estado.
+  - [x] Borrado de alias de punta a punta: endpoint `DELETE /v1/aliases/{id}`
+    firmado con la clave del alias (cascada en Postgres, blobs huérfanos para
+    el janitor), `RelayClient::delete_alias`, `LocalStore::delete_alias`
+    (alias + grants/revocaciones/mensajes locales) y botón **Delete** en la
+    app (confirma antes; si el relay rechaza, no se borra nada local).
+  - [x] Verificado: workspace en verde (52 Rust + 1 frontend) y demo
+    `scripts/demo-relay.py` contra el `selod` de Docker reconstruido
+    (registro 201, flujo completo OK).
+  - *Hecho cuando:* registrar un alias desde la app no devuelve 401 y un
+    alias se puede eliminar. ✅ Siguiente: SSE en la app.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -610,4 +630,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S34 | Fase 4 rodaja 8: pantalla de acceso más grande y sin recorte (scroll + ventana 1100×780) y fuera el botón redundante «Unlock saved account» (el desbloqueo guardado es automático; quedan crear o restaurar con palabras); siguiente: SSE en la app y bandeja persistente | `638d316` |
 | 2026-12-29 | S35 | Fase 4 rodaja 9: corrección de S34 — altura sí, anchura no: ventana 800×920 y tarjeta de acceso estrecha (520px); siguiente: SSE en la app y bandeja persistente | `4768678` |
 | 2026-12-29 | S36 | Fase 4 rodaja 10: URL de relay loopback normalizada a http (cliente + UI, error de conexión claro), avisos con ✕ y caducidad de 6 s, y ajustes (relay/tema/idioma) persistidos en `settings.json` de la app además de localStorage; siguiente: SSE en la app y bandeja persistente | `45b1cb5` |
-| 2026-12-29 | S37 | Fase 4 rodaja 11: la sesión guardada sobrevive de verdad — respaldo privado (0600) en app-data para el keystore (las recompilaciones dev anulaban los ítems del Keychain por cambio de identidad ad-hoc) y guardado de `settings.json` también al cargar; siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S37 | Fase 4 rodaja 11: la sesión guardada sobrevive de verdad — respaldo privado (0600) en app-data para el keystore (las recompilaciones dev anulaban los ítems del Keychain por cambio de identidad ad-hoc) y guardado de `settings.json` también al cargar; siguiente: SSE en la app y bandeja persistente | `07de3eb` |
+| 2026-12-29 | S38 | Fase 4 rodaja 12: fuera el 401 al registrar (esquema por defecto del relay `http`, compose/demo coherentes, tests TLS explícitos) y borrado de alias de punta a punta (DELETE firmado, cliente, almacén local, botón Delete con confirmación); demo E2E contra Docker reconstruido en verde; siguiente: SSE en la app | — |

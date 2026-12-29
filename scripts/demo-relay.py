@@ -210,6 +210,7 @@ import urllib.request
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BASE = os.environ.get('SELO_DEMO_BASE_URL', 'http://127.0.0.1:8080')
+_BASE_PARSED = urllib.parse.urlparse(BASE)
 DOMAIN = 'relay.example'
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _counter = [0]
@@ -251,7 +252,7 @@ def sign_headers(method, path_with_query, body, seed):
     comps = ['"@method"', '"@target-uri"']
     lines = [
         f'"@method": {method}',
-        f'"@target-uri": https://{DOMAIN}{path}',
+        f'"@target-uri": {_BASE_PARSED.scheme}://{_BASE_PARSED.netloc}{path}',
     ]
     if query_owned:
         comps.append('"@query"')
@@ -267,7 +268,7 @@ def sign_headers(method, path_with_query, body, seed):
     base = '\n'.join(lines)
     sig = ed_sign(base.encode(), seed, pub)
     headers = {
-        'Host': DOMAIN,
+        'Host': _BASE_PARSED.netloc,
         'Date': date,
         'Signature-Input': f'sig1={params}',
         'Signature': 'sig1=:' + base64.b64encode(sig).decode() + ':',

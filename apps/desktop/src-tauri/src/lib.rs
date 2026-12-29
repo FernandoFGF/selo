@@ -431,6 +431,36 @@ async fn relay_register_alias(
 }
 
 #[tauri::command]
+async fn alias_delete(
+    alias_id: String,
+    relay_url: String,
+    state: State<'_, SessionState>,
+) -> Result<(), String> {
+    let identity = {
+        let session = state.0.lock().unwrap();
+        cloned_active_identity(&session)
+            .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?
+    };
+    let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
+    // Remote first: if the relay refuses (not ours, unreachable), keep the
+    // local copy so nothing is lost silently. 404 counts as already gone.
+    let client = selo_client::RelayClient::new(relay_url).map_err(|e| e.to_string())?;
+    client
+        .delete_alias(&identity, &alias_bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut session = state.0.lock().unwrap();
+    if let Some(prov) = &session.provisioned {
+        prov.store
+            .delete_alias(&alias_bytes)
+            .map_err(|e| e.to_string())?;
+    }
+    session.aliases.retain(|a| a.alias_id != alias_id);
+    session.grants.retain(|g| g.alias_id != alias_id);
+    Ok(())
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn relay_send(
     alias_id: String,
@@ -761,6 +791,7 @@ pub fn run() {
             alias_create,
             grant_issue,
             relay_register_alias,
+            alias_delete,
             relay_send,
             relay_fetch_inbox,
             relay_revoke_grant,

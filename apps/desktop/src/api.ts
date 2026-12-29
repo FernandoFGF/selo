@@ -122,6 +122,10 @@ export function relayRevokeGrant(
   });
 }
 
+export function aliasDelete(aliasId: string, relayUrl: string): Promise<void> {
+  return invoke<void>("alias_delete", { aliasId, relayUrl });
+}
+
 export function relayRegisterAlias(
   aliasId: string,
   relayUrl: string,

@@ -42,6 +42,7 @@ services:
       dockerfile: infra/Dockerfile.selod
     environment:
       SELO_DOMAIN: relay.example
+      SELO_PUBLIC_SCHEME: http
       SELO_BIND: 0.0.0.0:8080
       SELO_DATABASE_URL: postgres://selo:selo-dev-only@postgres:5432/selo
       SELO_S3_ENDPOINT: http://s3:9000

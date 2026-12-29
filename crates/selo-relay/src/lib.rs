@@ -32,7 +32,7 @@ use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rand::RngCore;
 use serde_json::{Value as JsonValue, json};
@@ -132,7 +132,9 @@ pub struct AppState {
     /// This relay's authoritative domain.
     pub domain: String,
     /// Public scheme used to reconstruct `@target-uri` for signature
-    /// verification when no forwarded proto is present (default `https`).
+    /// verification when no forwarded proto is present (default `http`:
+    /// `selod` serves plain HTTP itself; behind a TLS terminator set
+    /// `SELO_PUBLIC_SCHEME=https` or forward the proto).
     pub scheme: String,
     aliases: Arc<RwLock<HashMap<[u8; 16], StoredAlias>>>,
     blobs: Arc<RwLock<HashMap<[u8; 32], StoredBlob>>>,
@@ -150,7 +152,7 @@ impl AppState {
     pub fn new(domain: impl Into<String>) -> Self {
         Self {
             domain: domain.into(),
-            scheme: "https".to_owned(),
+            scheme: "http".to_owned(),
             aliases: Arc::new(RwLock::new(HashMap::new())),
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),
@@ -203,7 +205,7 @@ impl AppState {
         run_migrations(&pool).await?;
         let state = Self {
             domain: domain.into(),
-            scheme: "https".to_owned(),
+            scheme: "http".to_owned(),
             aliases: Arc::new(RwLock::new(HashMap::new())),
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),
@@ -878,6 +880,7 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics))
         .route("/.well-known/selo", get(discovery))
         .route("/v1/aliases", post(register_alias))
+        .route("/v1/aliases/{id}", delete(delete_alias))
         .route(
             "/v1/aliases/{id}/policy",
             get(get_policy).post(publish_policy),
@@ -1068,6 +1071,55 @@ async fn register_alias(
         Json(json!({"alias_id": selo_core::base32::encode_alias_id(&alias_id)})),
     )
         .into_response()
+}
+
+/// Deletes an alias and everything stored under it (grants, revocations,
+/// usage, challenges, messages cascade in Postgres; blob objects become
+/// orphans for the retention janitor). Signed by the alias key.
+async fn delete_alias(
+    State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(resp) = state.check_rate(
+        "ip-delete-alias",
+        &client_ip(&headers, Some(&connect.0)),
+        10,
+        60,
+    ) {
+        return resp;
+    }
+    let auth = match auth::verify_request(&state, &headers, method.as_str(), &uri, &[]) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
+    let Some(alias_id) = parse_path_alias(&id) else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    let sign_pub = {
+        let aliases = state.aliases.read().await;
+        aliases.get(&alias_id).map(|a| a.policy.sign_pub)
+    };
+    let Some(sign_pub) = sign_pub else {
+        return error(StatusCode::NOT_FOUND, "alias_not_found");
+    };
+    if auth.pubkey != sign_pub {
+        return error(StatusCode::UNAUTHORIZED, "authentication_failed");
+    }
+    if let Some(pool) = state.pool.clone()
+        && sqlx::query("DELETE FROM aliases WHERE alias_id = $1")
+            .bind(alias_id.as_slice())
+            .execute(&pool)
+            .await
+            .is_err()
+    {
+        return internal_error();
+    }
+    state.aliases.write().await.remove(&alias_id);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn get_policy(State(state): State<AppState>, Path(id): Path<String>) -> Response {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   aliasCreate,
+  aliasDelete,
   appSettingsLoad,
   appSettingsSave,
   grantIssue,
@@ -270,6 +271,27 @@ function App() {
       await relayRegisterAlias(forAlias ?? relayAliasId, relayUrl);
       setBackendError("");
       setNotice("Alias registered on relay (real).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleDeleteAlias(alias: AliasInfo) {
+    if (
+      !window.confirm(
+        `Delete ${alias.address}? This removes the alias from this device and from the relay.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await aliasDelete(alias.alias_id, relayUrl);
+      setRealAliases((prev) => prev.filter((a) => a.alias_id !== alias.alias_id));
+      setRealGrants((prev) => prev.filter((g) => g.alias_id !== alias.alias_id));
+      setRelayAliasId((prev) => (prev === alias.alias_id ? "" : prev));
+      setGrantAliasId((prev) => (prev === alias.alias_id ? "" : prev));
+      setBackendError("");
+      setNotice("Alias deleted (real, device + relay).");
     } catch (e) {
       setBackendError(String(e));
     }
@@ -646,6 +668,9 @@ function App() {
                         }}
                       >
                         Copy address
+                      </button>{" "}
+                      <button type="button" onClick={() => void handleDeleteAlias(a)}>
+                        Delete
                       </button>
                     </li>
                   ))}

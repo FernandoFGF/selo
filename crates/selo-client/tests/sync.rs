@@ -164,5 +164,17 @@ async fn two_identities_exchange_through_relay() {
         "expected grant_revoked, got {err}"
     );
 
+    // Only the alias owner may delete it; afterwards the policy is gone
+    // and the same alias can be registered again from scratch.
+    let wrong = client.delete_alias(&bob, &alias_id).await.unwrap_err();
+    assert!(
+        wrong.to_string().contains("authentication_failed"),
+        "expected authentication_failed, got {wrong}"
+    );
+    client.delete_alias(&alice, &alias_id).await.unwrap();
+    assert!(client.fetch_policy(&alias_id).await.is_err());
+    client.register_alias(&alice, &policy).await.unwrap();
+    client.fetch_policy(&alias_id).await.unwrap();
+
     server.abort();
 }

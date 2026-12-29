@@ -13,6 +13,14 @@ use tower::util::ServiceExt;
 
 static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// These tests sign `@target-uri: https://relay.example...`, i.e. they
+/// simulate a public relay behind TLS; pin the reconstructed scheme.
+fn test_state() -> AppState {
+    let mut state = AppState::new("relay.example");
+    state.scheme = "https".to_owned();
+    state
+}
+
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -214,7 +222,7 @@ async fn request(
 #[tokio::test(flavor = "multi_thread")]
 async fn discovery_health_and_alias_lifecycle() {
     let (alias_id, derived, key) = fixture();
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
     let (status, body) = request(app.clone(), "GET", "/healthz", vec![]).await;
@@ -282,7 +290,7 @@ async fn discovery_health_and_alias_lifecycle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn grant_registration_revocation_and_usage() {
     let (alias_id, derived, key) = fixture();
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
     let (status, _) = request_signed(
@@ -368,7 +376,7 @@ async fn grant_registration_revocation_and_usage() {
 #[tokio::test(flavor = "multi_thread")]
 async fn message_flow_grant_quota_idempotency_inbox_events() {
     let (alias_id, derived, key) = fixture();
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
     let (status, _) = request_signed(
@@ -537,7 +545,7 @@ async fn contact_request_pow_flow() {
     let alias_id = [8u8; 16];
     let derived = derive_alias(&root_seed, &alias_id);
     let key = selo_core::alias_signing_key(&derived);
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
     let policy = signed_policy_admission(
@@ -625,7 +633,7 @@ async fn contact_request_pow_flow() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn blob_upload_download_and_auth() {
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let uploader = ed25519_dalek::SigningKey::from_bytes(&[11u8; 32]);
     let (blob_id, ciphertext) = selo_core::encrypt_blob(b"blobby", &[4u8; 32], &[5u8; 24]).unwrap();
     let blob_text = selo_core::base32::encode(&blob_id);
@@ -701,11 +709,11 @@ async fn postgres_persistence_roundtrip() {
     .unwrap();
 
     {
-        let app = router(
-            selo_relay::AppState::with_pool("relay.example", pool.clone())
-                .await
-                .unwrap(),
-        );
+        let mut pool_state = selo_relay::AppState::with_pool("relay.example", pool.clone())
+            .await
+            .unwrap();
+        pool_state.scheme = "https".to_owned();
+        let app = router(pool_state);
         let (status, _) =
             request_signed(app.clone(), "POST", "/v1/aliases", policy_doc.clone(), &key).await;
         assert_eq!(status, StatusCode::CREATED);
@@ -721,11 +729,11 @@ async fn postgres_persistence_roundtrip() {
     }
 
     // Fresh state hydrated from Postgres sees alias, policy and grant.
-    let app = router(
-        selo_relay::AppState::with_pool("relay.example", pool.clone())
-            .await
-            .unwrap(),
-    );
+    let mut pool_state = selo_relay::AppState::with_pool("relay.example", pool.clone())
+        .await
+        .unwrap();
+    pool_state.scheme = "https".to_owned();
+    let app = router(pool_state);
     let (status, body) = request(
         app.clone(),
         "GET",
@@ -757,7 +765,7 @@ async fn postgres_persistence_roundtrip() {
 #[tokio::test(flavor = "multi_thread")]
 async fn janitor_deletes_expired_message() {
     let (alias_id, derived, key) = fixture();
-    let state = AppState::new("relay.example");
+    let state = test_state();
     let app = router(state.clone());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
@@ -877,7 +885,7 @@ async fn s3_blob_roundtrip_when_configured() {
         "minioadmin",
         "us-east-1",
     );
-    let mut state = AppState::new("relay.example");
+    let mut state = test_state();
     state.enable_s3(client.clone()).await.unwrap();
     let app = router(state);
 
@@ -919,7 +927,7 @@ async fn domain_grantee_requires_dns_attestation() {
     let sender_key = ed25519_dalek::SigningKey::from_bytes(&[12u8; 32]);
     let sender_pub = sender_key.verifying_key().to_bytes();
 
-    let mut state = AppState::new("relay.example");
+    let mut state = test_state();
     state.set_test_txt_records(std::collections::HashMap::from([(
         "shop.example".to_owned(),
         vec![format!(
@@ -1039,7 +1047,7 @@ async fn events_sse_streams_existing_message() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let (alias_id, derived, key) = fixture();
-    let state = AppState::new("relay.example");
+    let state = test_state();
     let app = router(state.clone());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
@@ -1165,7 +1173,7 @@ async fn events_sse_streams_existing_message() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rate_limit_on_challenges_and_metrics_endpoint() {
     let (alias_id, derived, key) = fixture();
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
 
     let policy = signed_policy_admission(
@@ -1293,7 +1301,7 @@ fn seal_submission(
 #[tokio::test(flavor = "multi_thread")]
 async fn expired_and_revoked_grants_are_rejected_on_delivery() {
     let (alias_id, derived, key) = fixture();
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
     let sender_key = ed25519_dalek::SigningKey::from_bytes(&[21u8; 32]);
     let sender_pub = sender_key.verifying_key().to_bytes();
@@ -1408,7 +1416,7 @@ async fn expired_and_revoked_grants_are_rejected_on_delivery() {
 #[tokio::test(flavor = "multi_thread")]
 async fn category_removed_invalid_signature_replay_and_oversized() {
     let (alias_id, derived, key) = fixture();
-    let app = router(AppState::new("relay.example"));
+    let app = router(test_state());
     let alias_text = selo_core::base32::encode_alias_id(&alias_id);
     let sender_key = ed25519_dalek::SigningKey::from_bytes(&[22u8; 32]);
     let sender_pub = sender_key.verifying_key().to_bytes();

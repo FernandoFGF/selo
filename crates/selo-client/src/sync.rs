@@ -324,6 +324,22 @@ impl RelayClient {
         }
     }
 
+    /// Deletes an alias on the relay (signed by its alias key). Succeeds
+    /// silently if the alias is not registered there.
+    pub async fn delete_alias(&self, identity: &Identity, alias_id: &[u8; 16]) -> Result<()> {
+        let derived = identity.derive_alias(alias_id)?;
+        let key = selo_core::alias_signing_key(&derived);
+        let path = format!("/v1/aliases/{}", base32_encode(alias_id));
+        let (status, body) = self
+            .send_signed(reqwest::Method::DELETE, &path, &[], &key)
+            .await?;
+        if status == 204 || status == 404 {
+            Ok(())
+        } else {
+            Err(Self::http_error(status, &body))
+        }
+    }
+
     /// Publishes a new policy (signed by the alias key).
     pub async fn publish_policy(&self, identity: &Identity, policy: &AliasPolicy) -> Result<()> {
         let derived = identity.derive_alias(&policy.alias_id)?;

@@ -136,6 +136,26 @@ impl LocalStore {
         Ok(())
     }
 
+    /// Deletes an alias and its local grants, revocation markers and
+    /// opened messages.
+    pub fn delete_alias(&self, alias_id: &[u8; 16]) -> Result<()> {
+        for table in ["grants", "revocations", "messages"] {
+            self.conn
+                .execute(
+                    &format!("DELETE FROM {table} WHERE alias_id = ?1"),
+                    params![alias_id.as_slice()],
+                )
+                .map_err(store_err)?;
+        }
+        self.conn
+            .execute(
+                "DELETE FROM aliases WHERE alias_id = ?1",
+                params![alias_id.as_slice()],
+            )
+            .map_err(store_err)?;
+        Ok(())
+    }
+
     /// Lists alias records in insertion order.
     pub fn list_aliases(&self) -> Result<Vec<AliasRecord>> {
         let mut stmt = self
@@ -368,6 +388,9 @@ mod tests {
         let store = LocalStore::open(&path, &key).unwrap();
         assert_eq!(store.list_aliases().unwrap(), vec![record]);
         assert_eq!(store.list_messages(&[1u8; 16]).unwrap().len(), 1);
+        store.delete_alias(&[1u8; 16]).unwrap();
+        assert!(store.list_aliases().unwrap().is_empty());
+        assert!(store.list_messages(&[1u8; 16]).unwrap().is_empty());
         drop(store);
         // Wrong key cannot read the schema.
         assert!(LocalStore::open(&path, &[8u8; 32]).is_err());
