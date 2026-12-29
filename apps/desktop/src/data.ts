@@ -116,7 +116,7 @@ export const initialAliases: SimAlias[] = [
   {
     id: "a-1",
     label: "Bank",
-    address: "m7qk3x9p2w8r4t6y5c3v7bn1kq@relay.example",
+    address: "ypvzziaa2sf3jmr5yqtvatcdgm@relay.example",
     categories: "Documents",
     admission: "grants_only",
     state: "active",
@@ -124,7 +124,7 @@ export const initialAliases: SimAlias[] = [
   {
     id: "a-2",
     label: "RS purchases",
-    address: "kq3m7x9p2w8r4t6y5c3v7bn1mza@relay.example",
+    address: "wenjtljw3orwxg5tftb3nhmj5q@relay.example",
     categories: "Documents, Commercial",
     admission: "contact_requests",
     state: "active",
@@ -132,7 +132,7 @@ export const initialAliases: SimAlias[] = [
   {
     id: "a-3",
     label: "Personal",
-    address: "z4x7c2v9b5n8m3k6p1q4w7r2ty@relay.example",
+    address: "qrpzfbsab5bgs753dfwsjr4u54@relay.example",
     categories: "Personal, Documents",
     admission: "contact_requests",
     state: "active",
