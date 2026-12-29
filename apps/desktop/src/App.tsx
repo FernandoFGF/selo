@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   aliasCreate,
+  appSettingsLoad,
+  appSettingsSave,
   grantIssue,
   identityCreateKeystore,
   identityForget,
@@ -44,6 +46,30 @@ function storedValue(key: string, fallback: string): string {
   }
 }
 
+/// Normalizes a user-typed relay URL: loopback hosts use http:// (the
+/// local relay has no TLS), a missing scheme defaults accordingly.
+function normalizeRelayUrl(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  const match = trimmed.match(/^(https?:\/\/)?([^/]+)(.*)$/);
+  if (!match) return trimmed;
+  const host = match[2].split(":")[0].replace(/^\[|\]$/g, "");
+  const loopback = host === "localhost" || host === "::1" || host.startsWith("127.");
+  if (loopback) return `http://${match[2]}${match[3] ?? ""}`;
+  if (!match[1]) return `https://${match[2]}${match[3] ?? ""}`;
+  return trimmed;
+}
+
+function Banner({ text, onClose }: { text: string; onClose: () => void }) {
+  return (
+    <p className="notice" role="status">
+      <span>{text}</span>
+      <button type="button" className="banner-x" aria-label="Dismiss" onClick={onClose}>
+        ×
+      </button>
+    </p>
+  );
+}
+
 function App() {
   const [view, setView] = useState<View>("inbox");
   const [notice, setNotice] = useState("");
@@ -77,8 +103,12 @@ function App() {
   const [relayText, setRelayText] = useState("");
   const [realInbox, setRealInbox] = useState<OpenedMessageInfo[]>([]);
   const [selected, setSelected] = useState<OpenedMessageInfo | null>(null);
+  // Guards settings persistence until the saved settings have been loaded,
+  // so initial defaults never overwrite the stored ones.
+  const settingsReady = useRef(false);
 
   useEffect(() => {
+    if (!settingsReady.current) return;
     try {
       localStorage.setItem("selo.relayUrl", relayUrl);
       localStorage.setItem("selo.language", language);
@@ -87,11 +117,35 @@ function App() {
     } catch {
       /* storage unavailable: settings stay in-memory */
     }
+    // Durable copy in the app-data folder: survives every launch.
+    void appSettingsSave({ relayUrl, language, dark }).catch(() => {
+      /* browser-only dev: backend unavailable */
+    });
   }, [relayUrl, language, dark, relayAliasId]);
+
+  // Notices and errors expire on their own instead of stacking up.
+  useEffect(() => {
+    if (!notice && !backendError) return;
+    const timer = setTimeout(() => {
+      setNotice("");
+      setBackendError("");
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [notice, backendError]);
 
   useEffect(() => {
     sessionSnapshot()
       .then(async (s) => {
+        try {
+          const saved = await appSettingsLoad();
+          if (saved) {
+            setRelayUrl(normalizeRelayUrl(saved.relayUrl));
+            setLanguage(saved.language);
+            setDark(saved.dark);
+          }
+        } catch {
+          /* no backend settings yet: localStorage values already applied */
+        }
         setRealAliases(s.aliases);
         setRealGrants(s.grants);
         if (s.aliases.length > 0) {
@@ -121,7 +175,10 @@ function App() {
       .catch(() => {
         /* browser-only dev: backend unavailable */
       })
-      .finally(() => setAuthResolved(true));
+      .finally(() => {
+        settingsReady.current = true;
+        setAuthResolved(true);
+      });
   }, []);
 
   async function handleIdentityCreateKeystore() {
@@ -294,7 +351,7 @@ function App() {
             account elsewhere.
           </p>
           <pre className="body">{identityInfo.mnemonic}</pre>
-          {backendError && <p className="notice">{backendError}</p>}
+          {backendError && <Banner text={backendError} onClose={() => setBackendError("")} />}
           <button type="button" onClick={handleWordsSaved}>
             I’ve saved them — hide them forever and enter
           </button>
@@ -312,12 +369,8 @@ function App() {
             Private email with your own keys. Create an account on this
             device, or enter with your 24 recovery words.
           </p>
-          {notice && (
-            <p className="notice" role="status">
-              {notice}
-            </p>
-          )}
-          {backendError && <p className="notice">{backendError}</p>}
+          {notice && <Banner text={notice} onClose={() => setNotice("")} />}
+          {backendError && <Banner text={backendError} onClose={() => setBackendError("")} />}
           <h2>Create a new account</h2>
           <p>
             Creates your identity here and saves it on this device. Until
@@ -418,12 +471,8 @@ function App() {
             )}
           </div>
         </div>
-        {notice && (
-          <p className="notice" role="status">
-            {notice}
-          </p>
-        )}
-        {backendError && <p className="notice">{backendError}</p>}
+        {notice && <Banner text={notice} onClose={() => setNotice("")} />}
+        {backendError && <Banner text={backendError} onClose={() => setBackendError("")} />}
 
         {view === "inbox" && (
           <section>
@@ -726,7 +775,8 @@ function App() {
               className="form"
               onSubmit={(e) => {
                 e.preventDefault();
-                setNotice("Settings saved locally.");
+                setRelayUrl((prev) => normalizeRelayUrl(prev));
+                setNotice("Settings saved.");
               }}
             >
               <label>
@@ -735,6 +785,10 @@ function App() {
                   value={relayUrl}
                   onChange={(e) => setRelayUrl(e.currentTarget.value)}
                 />
+                <span className="preview">
+                  For the local relay use http://127.0.0.1:8080 (the https://
+                  form also works — loopback always means http here).
+                </span>
               </label>
               <label>
                 Language

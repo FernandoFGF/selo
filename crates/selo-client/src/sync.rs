@@ -90,10 +90,41 @@ fn b64(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
 
+/// Normalizes a relay base URL typed by a user: loopback hosts always use
+/// plain `http://` (local `selod` has no TLS), a missing scheme defaults
+/// to `https://` for public hosts and `http://` for loopback.
+fn normalize_base_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let (given_scheme, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        ("", trimmed)
+    };
+    let hostport = rest.split('/').next().unwrap_or(rest);
+    let hostport = hostport.rsplit('@').next().unwrap_or(hostport);
+    let bare_host = if let Some(stripped) = hostport.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or(stripped)
+    } else {
+        hostport.split(':').next().unwrap_or(hostport)
+    };
+    let loopback = bare_host == "localhost" || bare_host == "::1" || bare_host.starts_with("127.");
+    let scheme = if loopback {
+        "http"
+    } else if given_scheme.is_empty() {
+        "https"
+    } else {
+        given_scheme
+    };
+    format!("{scheme}://{rest}")
+}
+
 impl RelayClient {
-    /// Creates a client for `base_url` (no trailing slash needed).
+    /// Creates a client for `base_url` (no trailing slash needed; scheme
+    /// optional — see `normalize_base_url`).
     pub fn new(base_url: impl Into<String>) -> Result<Self> {
-        let base_url = base_url.into().trim_end_matches('/').to_owned();
+        let base_url = normalize_base_url(&base_url.into());
         let http = reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(10))
@@ -197,7 +228,14 @@ impl RelayClient {
             .await
             .map_err(|e| ClientError::Http {
                 status: 0,
-                code: format!("request failed: {e}"),
+                code: if e.is_connect() {
+                    format!(
+                        "could not connect to the relay at {} — is selod running there? ({e})",
+                        self.base_url
+                    )
+                } else {
+                    format!("request failed: {e}")
+                },
             })?;
         let status = response.status().as_u16();
         let bytes = response
@@ -578,4 +616,34 @@ fn rand_nonce() -> String {
     let mut buf = [0u8; 12];
     rand::rng().fill_bytes(&mut buf);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_base_url;
+
+    #[test]
+    fn loopback_urls_are_http_and_scheme_is_optional() {
+        assert_eq!(
+            normalize_base_url("127.0.0.1:8080"),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            normalize_base_url("https://127.0.0.1:8080/"),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            normalize_base_url("localhost:8080"),
+            "http://localhost:8080"
+        );
+        assert_eq!(
+            normalize_base_url("http://10.0.0.2:8080"),
+            "http://10.0.0.2:8080"
+        );
+        assert_eq!(normalize_base_url("relay.example"), "https://relay.example");
+        assert_eq!(
+            normalize_base_url("https://relay.example/"),
+            "https://relay.example"
+        );
+    }
 }

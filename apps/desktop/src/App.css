@@ -221,6 +221,20 @@ button.link {
   color: #17451f;
   border-radius: 8px;
   padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.banner-x {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0 2px;
+  font-size: 16px;
+  line-height: 1;
+  flex: none;
 }
 
 .app.dark .notice {

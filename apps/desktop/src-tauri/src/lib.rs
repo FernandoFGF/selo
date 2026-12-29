@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use selo_client::{Identity, Keystore, ProvisionedClient, SystemKeystore};
 use selo_core::base32::{decode_alias_id, encode_alias_id};
 use selo_core::{Category, GrantConstraints, Grantee};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -646,6 +646,43 @@ async fn relay_revoke_grant(
     Ok(())
 }
 
+/// UI settings persisted in the app-data folder (`settings.json`), so the
+/// relay URL, language and theme survive every launch — independent of
+/// webview storage and available before any account is unlocked.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettings {
+    relay_url: String,
+    language: String,
+    dark: bool,
+}
+
+fn settings_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("settings.json"))
+}
+
+#[tauri::command]
+fn app_settings_load(app: tauri::AppHandle) -> Result<Option<AppSettings>, String> {
+    let path = settings_path(&app)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    Ok(Some(
+        serde_json::from_str(&text).map_err(|e| e.to_string())?,
+    ))
+}
+
+#[tauri::command]
+fn app_settings_save(app: tauri::AppHandle, settings: AppSettings) -> Result<(), String> {
+    let path = settings_path(&app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn session_snapshot(state: State<'_, SessionState>) -> Result<SessionSnapshot, String> {
     let session = state.0.lock().unwrap();
@@ -711,6 +748,8 @@ pub fn run() {
             relay_send,
             relay_fetch_inbox,
             relay_revoke_grant,
+            app_settings_load,
+            app_settings_save,
             session_snapshot
         ])
         .run(tauri::generate_context!())

@@ -522,6 +522,20 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* el inicio se ve completo en una ventana alta y estrecha.
     ✅ Siguiente: SSE en la app y bandeja persistente.
 
+- [x] **S36 — Fase 4 (rodaja 10): relay URL loopback, avisos que caducan y ajustes duraderos.** (2026-12-29)
+  - [x] Error «https://127.0.0.1:8080»: la URL guardada llevaba `https://` y
+    `selod` local es HTTP. Ahora `RelayClient` normaliza (loopback siempre
+    `http://`, esquema opcional) y la UI normaliza al guardar; el error de
+    conexión dice «could not connect… is selod running there?».
+  - [x] Los avisos/errores ya no se acumulan: componente `Banner` con ✕ y
+    caducidad automática a los 6 s.
+  - [x] Ajustes persistentes de verdad: además de `localStorage`, se guardan
+    en `settings.json` (carpeta de datos de la app) vía
+    `app_settings_load/save` y se cargan al abrir, antes de desbloquear; el
+    relay URL, idioma y tema oscuro sobreviven a cada sesión.
+  - *Hecho cuando:* guardar ajustes basta para reabrir y verlos, sin errores
+    pegados ni `https://` en loopback. ✅ Siguiente: SSE y bandeja persistente.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -578,4 +592,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S32 | Fase 4 rodaja 6: sesión persistente real — identidad en keystore independiente de la clave del almacén (migración legado, error claro si es ilegible, restauración por frase como autoridad), «cerrar sesión en este dispositivo» y recarga de alias tras el auto-unlock; siguiente: SSE en la app y bandeja persistente | `327dfd0` |
 | 2026-12-29 | S33 | Fase 4 rodaja 7: pantalla de acceso al abrir (crear cuenta o 24 palabras; entra sola si hay sesión guardada), palabras visibles una vez tras crear, usuario en la esquina superior con desplegable y cierre de sesión que vuelve a la pantalla de acceso; fuera la pestaña de Onboarding; siguiente: SSE en la app y bandeja persistente | `72dfffa` |
 | 2026-12-29 | S34 | Fase 4 rodaja 8: pantalla de acceso más grande y sin recorte (scroll + ventana 1100×780) y fuera el botón redundante «Unlock saved account» (el desbloqueo guardado es automático; quedan crear o restaurar con palabras); siguiente: SSE en la app y bandeja persistente | `638d316` |
-| 2026-12-29 | S35 | Fase 4 rodaja 9: corrección de S34 — altura sí, anchura no: ventana 800×920 y tarjeta de acceso estrecha (520px); siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S35 | Fase 4 rodaja 9: corrección de S34 — altura sí, anchura no: ventana 800×920 y tarjeta de acceso estrecha (520px); siguiente: SSE en la app y bandeja persistente | `4768678` |
+| 2026-12-29 | S36 | Fase 4 rodaja 10: URL de relay loopback normalizada a http (cliente + UI, error de conexión claro), avisos con ✕ y caducidad de 6 s, y ajustes (relay/tema/idioma) persistidos en `settings.json` de la app además de localStorage; siguiente: SSE en la app y bandeja persistente | — |

@@ -53,6 +53,20 @@ export function identityForget(): Promise<void> {
   return invoke<void>("identity_forget", {});
 }
 
+export interface AppSettings {
+  relayUrl: string;
+  language: string;
+  dark: boolean;
+}
+
+export function appSettingsLoad(): Promise<AppSettings | null> {
+  return invoke<AppSettings | null>("app_settings_load", {});
+}
+
+export function appSettingsSave(settings: AppSettings): Promise<void> {
+  return invoke<void>("app_settings_save", { settings });
+}
+
 export function identityRestoreMnemonic(words: string): Promise<IdentityInfo> {
   return invoke<IdentityInfo>("identity_restore_mnemonic", { words });
 }
