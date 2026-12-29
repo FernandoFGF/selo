@@ -248,7 +248,7 @@ function App() {
       setRelayAliasId(alias.alias_id);
       setComposeToAlias(alias.alias_id);
       setBackendError("");
-      setNotice(`Mailbox created: ${alias.address}`);
+      setNotice(`Alias created: ${alias.address} — its mailbox is in the sidebar.`);
     } catch (e) {
       setBackendError(String(e));
     }
@@ -504,8 +504,8 @@ function App() {
         >
           ✎ Compose
         </button>
-        <div className="folder-head">Mailboxes</div>
-        <nav aria-label="Mailboxes">
+        <div className="folder-head">Your aliases</div>
+        <nav aria-label="Aliases">
           <button
             type="button"
             className={
@@ -570,8 +570,8 @@ function App() {
           <input
             value={sidebarAliasLabel}
             onChange={(e) => setSidebarAliasLabel(e.currentTarget.value)}
-            placeholder="New mailbox, e.g. Shopping"
-            aria-label="New mailbox label"
+            placeholder="New alias, e.g. Shopping"
+            aria-label="New alias label"
           />
           <button type="submit">+ Add</button>
         </form>
@@ -637,10 +637,10 @@ function App() {
 
         {view === "inbox" && (
           <section>
-            <h2>{selectedMailbox === "all" ? "Inbox" : (selectedAlias?.label ?? "Mailbox")}</h2>
+            <h2>{selectedMailbox === "all" ? "Inbox" : (selectedAlias?.label ?? "Alias")}</h2>
             <p className="preview">
               {selectedMailbox === "all"
-                ? `${realAliases.length} mailboxes · ${mailboxMessages.length} messages · relay ${relayUrl}`
+                ? `${realAliases.length} aliases · ${mailboxMessages.length} messages · relay ${relayUrl}`
                 : `${selectedAlias?.address ?? ""} · ${mailboxMessages.length} messages`}
             </p>
             <div className="actions">
@@ -648,7 +648,7 @@ function App() {
                 type="button"
                 onClick={() => void handleFetchMailbox(selectedMailbox)}
               >
-                {selectedMailbox === "all" ? "Fetch all mailboxes" : "Fetch & open"}
+                {selectedMailbox === "all" ? "Fetch all" : "Fetch & open"}
               </button>
               {selectedAlias &&
                 (pendingDeleteId === selectedAlias.alias_id ? (

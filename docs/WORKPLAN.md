@@ -592,6 +592,13 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* la app abre en tu bandeja con tus buzones, redactas como
     en cualquier cliente y crear/eliminar alias es inmediato. ✅ Siguiente: SSE.
 
+- [x] **S40 — Fase 4 (rodaja 14): el alias crea su buzón, sin «new mailbox».** (2026-12-29)
+  - [x] Fuera el concepto «New mailbox» de la UI: la barra lateral se titula
+    «Your aliases», el alta rápida es «New alias, e.g. Shopping» y al crear
+    un alias su buzón aparece solo en la lista (Inbox (all) suma todos).
+  - *Hecho cuando:* crear un alias basta para tener su buzón en la barra
+    lateral. ✅ Siguiente: SSE en la app.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -652,4 +659,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S36 | Fase 4 rodaja 10: URL de relay loopback normalizada a http (cliente + UI, error de conexión claro), avisos con ✕ y caducidad de 6 s, y ajustes (relay/tema/idioma) persistidos en `settings.json` de la app además de localStorage; siguiente: SSE en la app y bandeja persistente | `45b1cb5` |
 | 2026-12-29 | S37 | Fase 4 rodaja 11: la sesión guardada sobrevive de verdad — respaldo privado (0600) en app-data para el keystore (las recompilaciones dev anulaban los ítems del Keychain por cambio de identidad ad-hoc) y guardado de `settings.json` también al cargar; siguiente: SSE en la app y bandeja persistente | `07de3eb` |
 | 2026-12-29 | S38 | Fase 4 rodaja 12: fuera el 401 al registrar (esquema por defecto del relay `http`, compose/demo coherentes, tests TLS explícitos) y borrado de alias de punta a punta (DELETE firmado, cliente, almacén local, botón Delete con confirmación); demo E2E contra Docker reconstruido en verde; siguiente: SSE en la app | `64b7168` |
-| 2026-12-29 | S39 | Fase 4 rodaja 13: bandeja típica — Inbox general persistente con buzones por alias en la barra lateral (+Quarantine), botón Compose con UI clásica (De/Para/Permiso/Asunto/Mensaje, claves tras Avanzado), alta de alias en un clic y borrado con confirmación en interfaz (el confirm nativo no funcionaba en la webview); siguiente: SSE en la app | — |
+| 2026-12-29 | S39 | Fase 4 rodaja 13: bandeja típica — Inbox general persistente con buzones por alias en la barra lateral (+Quarantine), botón Compose con UI clásica (De/Para/Permiso/Asunto/Mensaje, claves tras Avanzado), alta de alias en un clic y borrado con confirmación en interfaz (el confirm nativo no funcionaba en la webview); siguiente: SSE en la app | `357e6a7` |
+| 2026-12-29 | S40 | Fase 4 rodaja 14: fuera «new mailbox» — la barra lateral es «Your aliases», el alta es «New alias» y crear un alias crea su buzón automáticamente; siguiente: SSE en la app | — |
