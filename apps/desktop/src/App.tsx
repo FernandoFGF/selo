@@ -113,12 +113,12 @@ function App() {
       .then(async (s) => {
         setRealAliases(s.aliases);
         setRealGrants(s.grants);
-        if (s.has_identity) {
-          try {
-            setIdentityInfo(await identityUnlockKeystore());
-          } catch {
-            /* keystore locked/unavailable: onboarding panel will say so */
-          }
+        // After an app restart the backend session is empty even though an
+        // identity exists in the OS keystore: try to unlock it directly.
+        try {
+          setIdentityInfo(await identityUnlockKeystore());
+        } catch {
+          /* no keystore identity yet: onboarding panel will say so */
         }
       })
       .catch(() => {
@@ -848,6 +848,10 @@ function App() {
                 identity_id <code>{identityInfo.identity_id}</code>
                 <br />
                 device <code>{identityInfo.device_id}</code>
+                <br />
+                device_sign_pub <code>{identityInfo.device_sign_pub}</code>
+                <br />
+                device_enc_pub <code>{identityInfo.device_enc_pub}</code>
               </p>
             )}
             <h3>Unlock identity</h3>

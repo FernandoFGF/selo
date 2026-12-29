@@ -150,6 +150,13 @@ async fn identity_unlock_keystore(
     app: tauri::AppHandle,
     state: State<'_, SessionState>,
 ) -> Result<IdentityInfo, String> {
+    let existed = SystemKeystore::default()
+        .get("identity-backup")
+        .map_err(|e| e.to_string())?
+        .is_some();
+    if !existed {
+        return Err("no identity stored in the system keystore yet".to_owned());
+    }
     let provisioned = provision_with_keystore(&app)?;
     let info = info_of(&provisioned.identity, None, Vec::new())?;
     {
