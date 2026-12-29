@@ -65,14 +65,14 @@ export interface GrantIssueArgs {
 
 export function grantIssue(args: GrantIssueArgs): Promise<GrantInfo> {
   return invoke<GrantInfo>("grant_issue", {
-    alias_id: args.aliasId,
-    grantee_kind: args.granteeKind,
-    grantee_domain: args.granteeDomain,
-    grantee_pub: args.granteePub,
+    aliasId: args.aliasId,
+    granteeKind: args.granteeKind,
+    granteeDomain: args.granteeDomain,
+    granteePub: args.granteePub,
     category: args.category,
-    max_messages: args.maxMessages,
-    period_days: args.periodDays,
-    rate_per_day: args.ratePerDay,
+    maxMessages: args.maxMessages,
+    periodDays: args.periodDays,
+    ratePerDay: args.ratePerDay,
     label: args.label,
   });
 }
@@ -89,8 +89,8 @@ export function relayRegisterAlias(
   relayUrl: string,
 ): Promise<AliasInfo> {
   return invoke<AliasInfo>("relay_register_alias", {
-    alias_id: aliasId,
-    relay_url: relayUrl,
+    aliasId,
+    relayUrl,
   });
 }
 
@@ -104,11 +104,11 @@ export function relaySend(args: {
   text: string;
 }): Promise<string> {
   return invoke<string>("relay_send", {
-    alias_id: args.aliasId,
-    grant_id: args.grantId,
-    relay_url: args.relayUrl,
-    to_device_id: args.toDeviceId,
-    to_enc_pub: args.toEncPub,
+    aliasId: args.aliasId,
+    grantId: args.grantId,
+    relayUrl: args.relayUrl,
+    toDeviceId: args.toDeviceId,
+    toEncPub: args.toEncPub,
     subject: args.subject,
     text: args.text,
   });
@@ -119,8 +119,8 @@ export function relayFetchInbox(
   relayUrl: string,
 ): Promise<OpenedMessageInfo[]> {
   return invoke<OpenedMessageInfo[]>("relay_fetch_inbox", {
-    alias_id: aliasId,
-    relay_url: relayUrl,
+    aliasId,
+    relayUrl,
   });
 }
 
