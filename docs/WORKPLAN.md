@@ -503,6 +503,18 @@ El núcleo criptográfico no se toca durante el spike.
     cuenta guardada entra solo, y cerrar sesión devuelve a esa pantalla.
     ✅ Siguiente: SSE en la app y bandeja persistente.
 
+- [x] **S34 — Fase 4 (rodaja 8): pantalla de acceso grande y sin recorte.** (2026-12-29)
+  - [x] La pantalla de acceso salía recortada en ventanas bajas (centrado flex
+    con desbordamiento): ahora es columna con scroll y tarjeta centrada con
+    `margin:auto` (centra si cabe, sube arriba si no), más grande (660px,
+    tipografía mayor) y ventana inicial de 1100×780 (mín. 760×560).
+  - [x] Fuera el botón «Unlock saved account» de la pantalla de acceso: era
+    redundante y confuso (el desbloqueo de la cuenta guardada ya es
+    automático al abrir). Quedan los dos caminos claros: crear cuenta nueva
+    o restaurar con las 24 palabras.
+  - *Hecho cuando:* la pantalla de inicio se ve entera y grande, con solo
+    crear/restaurar. ✅ Siguiente: SSE en la app y bandeja persistente.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -557,4 +569,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S30 | Fase 4 rodaja 4: app solo-real sin datos simulados, clasificación por espacios al abrir (grant→categoría, legacy/contact→Cuarentena) y revocación desde la app; incluye fixes de las pruebas manuales (camelCase IPC, auto-unlock, restauración por mnemónico, ajustes persistidos); siguiente: SSE en la app y bandeja persistente | `0aadafe` |
 | 2026-12-29 | S31 | Fase 4 rodaja 5: onboarding de cuenta simple (crear → guardada en keystore → reabrir sin escribir nada; palabras visibles una vez y borradas) + recuperación automática del almacén ilegible (archivado, provisiones serializadas); siguiente: SSE en la app y bandeja persistente | `1c0ab8e` |
 | 2026-12-29 | S32 | Fase 4 rodaja 6: sesión persistente real — identidad en keystore independiente de la clave del almacén (migración legado, error claro si es ilegible, restauración por frase como autoridad), «cerrar sesión en este dispositivo» y recarga de alias tras el auto-unlock; siguiente: SSE en la app y bandeja persistente | `327dfd0` |
-| 2026-12-29 | S33 | Fase 4 rodaja 7: pantalla de acceso al abrir (crear cuenta o 24 palabras; entra sola si hay sesión guardada), palabras visibles una vez tras crear, usuario en la esquina superior con desplegable y cierre de sesión que vuelve a la pantalla de acceso; fuera la pestaña de Onboarding; siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S33 | Fase 4 rodaja 7: pantalla de acceso al abrir (crear cuenta o 24 palabras; entra sola si hay sesión guardada), palabras visibles una vez tras crear, usuario en la esquina superior con desplegable y cierre de sesión que vuelve a la pantalla de acceso; fuera la pestaña de Onboarding; siguiente: SSE en la app y bandeja persistente | `72dfffa` |
+| 2026-12-29 | S34 | Fase 4 rodaja 8: pantalla de acceso más grande y sin recorte (scroll + ventana 1100×780) y fuera el botón redundante «Unlock saved account» (el desbloqueo guardado es automático; quedan crear o restaurar con palabras); siguiente: SSE en la app y bandeja persistente | — |

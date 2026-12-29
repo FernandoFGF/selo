@@ -135,17 +135,6 @@ function App() {
     }
   }
 
-  async function handleIdentityUnlockKeystore() {
-    try {
-      const info = await identityUnlockKeystore();
-      setIdentityInfo(info);
-      setBackendError("");
-      setNotice("Saved account unlocked (real, local).");
-    } catch (e) {
-      setBackendError(String(e));
-    }
-  }
-
   // Closes the session on this device: the saved account is removed from
   // the OS keystore, so the next launch starts fresh (create or restore).
   async function handleSignOut() {
@@ -338,9 +327,6 @@ function App() {
           <div className="form">
             <button type="button" onClick={() => void handleIdentityCreateKeystore()}>
               Create account
-            </button>
-            <button type="button" onClick={() => void handleIdentityUnlockKeystore()}>
-              Unlock saved account
             </button>
           </div>
           <h2>Enter with your 24 recovery words</h2>
