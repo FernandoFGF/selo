@@ -536,6 +536,22 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* guardar ajustes basta para reabrir y verlos, sin errores
     pegados ni `https://` en loopback. ✅ Siguiente: SSE y bandeja persistente.
 
+- [x] **S37 — Fase 4 (rodaja 11): la sesión guardada sobrevive de verdad.** (2026-12-29)
+  - [x] Diagnóstico en la máquina del usuario: cinco `store.db.invalid-*`
+    archivados — cada recompilación de desarrollo cambia la identidad de
+    firma ad-hoc del binario y macOS deja de ver los ítems del Keychain de la
+    compilación anterior («no entry»), así que cada arranque creaba identidad
+    y clave nuevas en silencio.
+  - [x] `SystemKeystore::with_fallback_dir`: ficheros privados (0600) en
+    `app-data/keystore/` como respaldo autoritativo si existen, Keychain como
+    espejo best-effort y fuente de migración (backfill al leer). La sesión
+    ya persiste entre recompilaciones; test de roundtrip del fallback.
+  - [x] `settings.json` también se guarda al cargar los ajustes (antes solo
+    al cambiarlos), con lo que relay/tema/idioma quedan fijados desde el
+    primer arranque que los usa.
+  - *Hecho cuando:* crear cuenta una vez y reabrir entra directo a esa cuenta
+    hasta cerrar sesión, recompile lo que se recompiles. ✅ Siguiente: SSE.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -593,4 +609,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S33 | Fase 4 rodaja 7: pantalla de acceso al abrir (crear cuenta o 24 palabras; entra sola si hay sesión guardada), palabras visibles una vez tras crear, usuario en la esquina superior con desplegable y cierre de sesión que vuelve a la pantalla de acceso; fuera la pestaña de Onboarding; siguiente: SSE en la app y bandeja persistente | `72dfffa` |
 | 2026-12-29 | S34 | Fase 4 rodaja 8: pantalla de acceso más grande y sin recorte (scroll + ventana 1100×780) y fuera el botón redundante «Unlock saved account» (el desbloqueo guardado es automático; quedan crear o restaurar con palabras); siguiente: SSE en la app y bandeja persistente | `638d316` |
 | 2026-12-29 | S35 | Fase 4 rodaja 9: corrección de S34 — altura sí, anchura no: ventana 800×920 y tarjeta de acceso estrecha (520px); siguiente: SSE en la app y bandeja persistente | `4768678` |
-| 2026-12-29 | S36 | Fase 4 rodaja 10: URL de relay loopback normalizada a http (cliente + UI, error de conexión claro), avisos con ✕ y caducidad de 6 s, y ajustes (relay/tema/idioma) persistidos en `settings.json` de la app además de localStorage; siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S36 | Fase 4 rodaja 10: URL de relay loopback normalizada a http (cliente + UI, error de conexión claro), avisos con ✕ y caducidad de 6 s, y ajustes (relay/tema/idioma) persistidos en `settings.json` de la app además de localStorage; siguiente: SSE en la app y bandeja persistente | `45b1cb5` |
+| 2026-12-29 | S37 | Fase 4 rodaja 11: la sesión guardada sobrevive de verdad — respaldo privado (0600) en app-data para el keystore (las recompilaciones dev anulaban los ítems del Keychain por cambio de identidad ad-hoc) y guardado de `settings.json` también al cargar; siguiente: SSE en la app y bandeja persistente | — |

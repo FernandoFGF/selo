@@ -121,7 +121,8 @@ function App() {
     void appSettingsSave({ relayUrl, language, dark }).catch(() => {
       /* browser-only dev: backend unavailable */
     });
-  }, [relayUrl, language, dark, relayAliasId]);
+    // authResolved included so the save also fires once settings are loaded.
+  }, [relayUrl, language, dark, relayAliasId, authResolved]);
 
   // Notices and errors expire on their own instead of stacking up.
   useEffect(() => {

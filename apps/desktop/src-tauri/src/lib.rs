@@ -37,10 +37,23 @@ fn cloned_active_identity(session: &Session) -> Option<Identity> {
 /// store keys and orphan the encrypted store.
 static PROVISION_LOCK: Mutex<()> = Mutex::new(());
 
+/// Keystore with private-file fallback under the app-data folder: dev
+/// (ad-hoc signed) rebuilds change macOS code identity, which orphans
+/// Keychain items; the fallback file is what makes the saved session
+/// actually survive relaunches.
+fn system_keystore(app: &tauri::AppHandle) -> Result<SystemKeystore, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("keystore");
+    Ok(SystemKeystore::with_fallback_dir("app.selo.desktop", dir))
+}
+
 fn provision_with_keystore(app: &tauri::AppHandle) -> Result<ProvisionedClient, String> {
     let _guard = PROVISION_LOCK.lock().unwrap();
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    selo_client::provision_identity(&SystemKeystore::default(), &dir.join("store.db"))
+    selo_client::provision_identity(&system_keystore(app)?, &dir.join("store.db"))
         .map_err(|e| e.to_string())
 }
 
@@ -126,8 +139,8 @@ async fn identity_create(
     Ok(info)
 }
 
-fn stored_identity_exists() -> Result<bool, String> {
-    let keystore = SystemKeystore::default();
+fn stored_identity_exists(app: &tauri::AppHandle) -> Result<bool, String> {
+    let keystore = system_keystore(app)?;
     Ok(keystore
         .get("identity-v1")
         .map_err(|e| e.to_string())?
@@ -143,7 +156,7 @@ async fn identity_create_keystore(
     app: tauri::AppHandle,
     state: State<'_, SessionState>,
 ) -> Result<IdentityInfo, String> {
-    let existed = stored_identity_exists()?;
+    let existed = stored_identity_exists(&app)?;
     let provisioned = provision_with_keystore(&app)?;
     let info = info_of(
         &provisioned.identity,
@@ -167,7 +180,7 @@ async fn identity_unlock_keystore(
     app: tauri::AppHandle,
     state: State<'_, SessionState>,
 ) -> Result<IdentityInfo, String> {
-    if !stored_identity_exists()? {
+    if !stored_identity_exists(&app)? {
         return Err("no identity stored in the system keystore yet".to_owned());
     }
     let provisioned = provision_with_keystore(&app)?;
@@ -181,9 +194,9 @@ async fn identity_unlock_keystore(
 }
 
 #[tauri::command]
-fn identity_forget(state: State<'_, SessionState>) -> Result<(), String> {
+fn identity_forget(app: tauri::AppHandle, state: State<'_, SessionState>) -> Result<(), String> {
     let _guard = PROVISION_LOCK.lock().unwrap();
-    selo_client::forget_identity(&SystemKeystore::default()).map_err(|e| e.to_string())?;
+    selo_client::forget_identity(&system_keystore(&app)?).map_err(|e| e.to_string())?;
     let mut session = state.0.lock().unwrap();
     session.identity = None;
     session.provisioned = None;
@@ -200,9 +213,12 @@ async fn identity_restore_mnemonic(
 ) -> Result<IdentityInfo, String> {
     let _guard = PROVISION_LOCK.lock().unwrap();
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let provisioned =
-        selo_client::provision_identity_from_mnemonic(&SystemKeystore::default(), &dir.join("store.db"), &words)
-            .map_err(|e| e.to_string())?;
+    let provisioned = selo_client::provision_identity_from_mnemonic(
+        &system_keystore(&app)?,
+        &dir.join("store.db"),
+        &words,
+    )
+    .map_err(|e| e.to_string())?;
     let info = info_of(&provisioned.identity, None, Vec::new())?;
     {
         let mut session = state.0.lock().unwrap();
