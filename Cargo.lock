@@ -1930,6 +1930,14 @@ dependencies = [
 [[package]]
 name = "selo-client"
 version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "rand 0.9.5",
+ "selo-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "selo-core"

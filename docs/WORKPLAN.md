@@ -370,6 +370,23 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* Fase 3 operativa de punta a punta y reproducible por el usuario. ✅
     Siguiente: Fase 4 (integrar la app con `selo-client`/IPC real, sync contra `selod`).
 
+- [x] **S26 — Fase 4 (rodaja 1): `selo-client` + IPC real en la app.** (2026-12-29)
+  - [x] `selo-client` deja de estar vacío: identidad (crear con entropía OS,
+    desbloquear desde el blob `SELOBAK1` —mismo formato que la CLI—, derivar alias,
+    política inicial), emisión de grants y sellado/apertura de sobre entre identidades,
+    con tests (roundtrip de identidad y flujo sellar→abrir entre dos identidades).
+  - [x] Comandos Tauri reales (`identity_create/unlock`, `alias_create`, `grant_issue`,
+    `session_snapshot`) con estado de sesión en Rust; la pantalla de onboarding crea y
+    desbloquea identidades de verdad (mnemónico + backup en texto para guardarlos), y
+    alias/permisos reales aparecen sobre los ejemplos simulados.
+  - [x] Verificado: `pnpm test`/`pnpm build`, binario Tauri compilado y clippy del crate
+    `selo-desktop`, más puertas del workspace (45 tests, deny/audit en verde). La
+    ventana no se abre desde el sandbox del agente (WindowServer no disponible):
+    probarlo con `pnpm tauri dev` en el Mac del usuario.
+  - *Hecho cuando:* la app crea una identidad real por IPC y emite alias/permisos
+    firmados con `selo-client`. ✅ Siguiente: sync HTTP contra `selod` (registro de
+    alias, inbox/events, envío) sustituyendo los datos simulados restantes.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -416,4 +433,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S22 | Fase 3 rodaja 4: blobs a S3 (cliente SigV4 propio contra RustFS real) + janitor de retención (entregados/caducados, huérfanos, retos); siguiente: SSE en streaming, DNS `_selo`, `AdmissionProvider` | `9ab8543` |
 | 2026-12-29 | S23 | Fase 3 rodaja 5: trait `AdmissionProvider` (grants/contact_requests), atestación DNS `_selo` con hickory y SSE en streaming (`?stream=1`); siguiente: rate limiting, config/imagen Docker, logs/métricas | `e89fb4f` |
 | 2026-12-29 | S24 | Fase 3 rodaja 6: rate limiting por IP/clave/alias, timeouts, logs JSON sin contenido y `/metrics` con contadores agregados; siguiente: config TOML + imagen Docker `selod` y guía de auto-hospedaje | `24ddf5a` |
-| 2026-12-29 | S25 | Fase 3 cierre: config TOML de `selod`, imagen Docker + servicio en compose, tests de escenarios (caducado/revocado/categoría/firma/replay/oversize) y demo extremo a extremo contra el `selod` de Docker; siguiente: Fase 4 (app integrada) | — |
+| 2026-12-29 | S25 | Fase 3 cierre: config TOML de `selod`, imagen Docker + servicio en compose, tests de escenarios (caducado/revocado/categoría/firma/replay/oversize) y demo extremo a extremo contra el `selod` de Docker; siguiente: Fase 4 (app integrada) | `ab6a92d` |
+| 2026-12-29 | S26 | Fase 4 rodaja 1: `selo-client` real (identidad/alias/grants/sobre) y comandos IPC Tauri cableados en onboarding/alias/permisos; siguiente: sync HTTP contra `selod` | — |

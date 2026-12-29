@@ -1,6 +1,6 @@
 [package]
 name = "selo-client"
-description = "SELO client logic: keystore, local store, sync, rules and importer."
+description = "SELO client logic: identity, aliases, grants and envelopes (keystore/sync land in later Phase 4 slices)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +8,15 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+# selo-core does the cryptography; rand supplies OS entropy for new
+# identities; serde/serde_json back the encrypted identity file format
+# (shared with the selo-cli demo files); ed25519-dalek only names the
+# signing-key type returned to callers.
+[dependencies]
+selo-core = { path = "../selo-core" }
+ed25519-dalek = "3"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

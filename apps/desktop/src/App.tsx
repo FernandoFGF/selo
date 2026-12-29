@@ -1,11 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  aliasCreate,
+  base64ToBytes,
+  bytesToBase64,
+  grantIssue,
+  identityCreate,
+  identityUnlock,
+  sessionSnapshot,
+  type AliasInfo,
+  type GrantInfo,
+  type IdentityInfo,
+} from "./api";
 import "./App.css";
 import {
   initialAliases,
   initialGrants,
   initialMessages,
   initialQuarantine,
-  recoveryWords,
   type SimAlias,
   type SimGrant,
   type SimMessage,
@@ -68,10 +79,87 @@ function App() {
   const [composeTo, setComposeTo] = useState(initialGrants[0].id);
   const [composeSubject, setComposeSubject] = useState("");
   const [composeBody, setComposeBody] = useState("");
-  const [savedKit, setSavedKit] = useState(false);
   const [relayUrl, setRelayUrl] = useState("https://relay.example");
   const [language, setLanguage] = useState("en");
   const [dark, setDark] = useState(false);
+  const [passphrase, setPassphrase] = useState("");
+  const [identityInfo, setIdentityInfo] = useState<IdentityInfo | null>(null);
+  const [backupText, setBackupText] = useState("");
+  const [backendError, setBackendError] = useState("");
+  const [realAliases, setRealAliases] = useState<AliasInfo[]>([]);
+  const [realGrants, setRealGrants] = useState<GrantInfo[]>([]);
+  const [realAliasLabel, setRealAliasLabel] = useState("");
+  const [grantAliasId, setGrantAliasId] = useState("");
+  const [grantKind, setGrantKind] = useState("key");
+  const [grantDomain, setGrantDomain] = useState("shop.example");
+  const [grantPub, setGrantPub] = useState("");
+  const [grantCategory, setGrantCategory] = useState("documents");
+
+  useEffect(() => {
+    sessionSnapshot()
+      .then((s) => {
+        setRealAliases(s.aliases);
+        setRealGrants(s.grants);
+      })
+      .catch(() => {
+        /* browser-only dev: backend unavailable, simulated data remains */
+      });
+  }, []);
+
+  async function handleIdentityCreate() {
+    try {
+      const info = await identityCreate(passphrase);
+      setIdentityInfo(info);
+      setBackupText(bytesToBase64(info.backup));
+      setBackendError("");
+      setNotice("Identity created (real, local). Save the recovery kit and backup.");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleIdentityUnlock() {
+    try {
+      const info = await identityUnlock(passphrase, base64ToBytes(backupText));
+      setIdentityInfo(info);
+      setBackendError("");
+      setNotice("Identity unlocked (real, local).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleRealAlias() {
+    try {
+      const alias = await aliasCreate(realAliasLabel || "Alias");
+      setRealAliases((prev) => [...prev, alias]);
+      setGrantAliasId(alias.alias_id);
+      setBackendError("");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleRealGrant() {
+    try {
+      const grant = await grantIssue({
+        alias_id: grantAliasId,
+        grantee_kind: grantKind,
+        grantee_domain: grantDomain,
+        grantee_pub: grantPub,
+        category: grantCategory,
+        max_messages: 100,
+        period_days: 30,
+        rate_per_day: 10,
+        label: null,
+      });
+      setRealGrants((prev) => [...prev, grant]);
+      setBackendError("");
+      setNotice(`Permission issued (real): ${grant.grant_id.slice(0, 16)}…`);
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
 
   function openMessage(message: SimMessage) {
     setSelected(message);
@@ -312,6 +400,33 @@ function App() {
         {view === "aliases" && (
           <section>
             <h2>Aliases</h2>
+            <div className="card">
+              <h3>Your aliases (real, this session)</h3>
+              {identityInfo ? (
+                <div className="form inline">
+                  <input
+                    value={realAliasLabel}
+                    onChange={(e) => setRealAliasLabel(e.currentTarget.value)}
+                    placeholder="Label, e.g. Shopping"
+                  />
+                  <button type="button" onClick={() => void handleRealAlias()}>
+                    Create alias
+                  </button>
+                </div>
+              ) : (
+                <p>Create or unlock an identity in Onboarding first.</p>
+              )}
+              {realAliases.length > 0 && (
+                <ul className="list">
+                  {realAliases.map((a) => (
+                    <li key={a.alias_id}>
+                      <strong>{a.label}</strong> <code>{a.address}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <h3>Examples (simulated)</h3>
             <form
               className="form inline"
               onSubmit={(e) => {
@@ -358,6 +473,71 @@ function App() {
         {view === "grants" && (
           <section>
             <h2>Permissions</h2>
+            <div className="card">
+              <h3>Issue a permission (real, signed by your alias key)</h3>
+              {backendError && <p className="notice">{backendError}</p>}
+              <div className="form">
+                <label>
+                  Alias id (base32)
+                  <input
+                    value={grantAliasId}
+                    onChange={(e) => setGrantAliasId(e.currentTarget.value)}
+                    placeholder="From the Aliases screen"
+                  />
+                </label>
+                <label>
+                  Grantee kind
+                  <select
+                    value={grantKind}
+                    onChange={(e) => setGrantKind(e.currentTarget.value)}
+                  >
+                    <option value="key">key (individual)</option>
+                    <option value="domain">domain (brand)</option>
+                  </select>
+                </label>
+                {grantKind === "domain" && (
+                  <label>
+                    Grantee domain
+                    <input
+                      value={grantDomain}
+                      onChange={(e) => setGrantDomain(e.currentTarget.value)}
+                    />
+                  </label>
+                )}
+                <label>
+                  Grantee public key (hex, 64 chars)
+                  <input
+                    value={grantPub}
+                    onChange={(e) => setGrantPub(e.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  Category
+                  <select
+                    value={grantCategory}
+                    onChange={(e) => setGrantCategory(e.currentTarget.value)}
+                  >
+                    <option value="personal">personal</option>
+                    <option value="documents">documents</option>
+                    <option value="commercial">commercial</option>
+                  </select>
+                </label>
+                <button type="button" onClick={() => void handleRealGrant()}>
+                  Issue permission
+                </button>
+              </div>
+              {realGrants.length > 0 && (
+                <ul className="list">
+                  {realGrants.map((g) => (
+                    <li key={g.grant_id}>
+                      <code>{g.grant_id.slice(0, 16)}…</code> → {g.grantee} (
+                      {g.category})
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <h3>Examples (simulated)</h3>
             <ul className="list">
               {grants.map((g) => (
                 <li key={g.id} className="card">
@@ -443,26 +623,55 @@ function App() {
 
         {view === "onboarding" && (
           <section>
-            <h2>Onboarding (mockup)</h2>
+            <h2>Onboarding — real local identity</h2>
             <p>
-              Create identity → protect it → save the recovery kit → first
-              alias. This prototype shows the flow with simulated data only.
+              Identity creation runs in Rust (`selo-client` via Tauri IPC):
+              BIP39 mnemonic + device keys, stored as an Argon2id-encrypted
+              backup blob you can copy below. Prototype storage only — the
+              OS keystore integration lands in a later slice.
             </p>
-            <h3>Recovery kit (simulated words)</h3>
-            <ol className="words">
-              {recoveryWords.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ol>
-            <button type="button" onClick={() => setSavedKit(true)}>
-              I saved my recovery kit
-            </button>
-            {savedKit && (
-              <p className="notice">
-                First alias “Personal” created (simulated). You can now receive
-                mail in Quarantine.
+            {backendError && <p className="notice">{backendError}</p>}
+            <div className="form">
+              <label>
+                Passphrase (backup encryption)
+                <input
+                  type="password"
+                  value={passphrase}
+                  onChange={(e) => setPassphrase(e.currentTarget.value)}
+                />
+              </label>
+              <button type="button" onClick={() => void handleIdentityCreate()}>
+                Create identity
+              </button>
+            </div>
+            {identityInfo?.mnemonic && (
+              <>
+                <h3>Recovery kit — save these 24 words</h3>
+                <pre className="body">{identityInfo.mnemonic}</pre>
+              </>
+            )}
+            {identityInfo && (
+              <p>
+                identity_id <code>{identityInfo.identity_id}</code>
+                <br />
+                device <code>{identityInfo.device_id}</code>
               </p>
             )}
+            <h3>Unlock identity</h3>
+            <div className="form">
+              <label>
+                Backup (base64)
+                <textarea
+                  rows={4}
+                  value={backupText}
+                  onChange={(e) => setBackupText(e.currentTarget.value)}
+                  placeholder="Paste the backup text from creation…"
+                />
+              </label>
+              <button type="button" onClick={() => void handleIdentityUnlock()}>
+                Unlock
+              </button>
+            </div>
           </section>
         )}
 

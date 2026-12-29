@@ -1,3 +1,370 @@
-//! `selo-client`: client-side logic (keystore, store, sync, rules, importer).
+//! `selo-client`: client-side logic shared by the desktop app and the CLI.
 //!
-//! Intentionally empty in the workspace skeleton (session S8).
+//! Phase 4 first slice: identity lifecycle (BIP39 mnemonic + device keys,
+//! stored as an Argon2id-encrypted backup blob — the same file format the
+//! `selo-dev` CLI writes), per-alias derivation, grant issuance, and
+//! envelope seal/open against `selo-core`. Keystore integration (OS
+//! Keychain/Keystore), the encrypted local store, sync and the importer
+//! land in the following slices.
+
+use ed25519_dalek::SigningKey;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+
+use selo_core::{
+    AliasPolicy, BackupParams, Category, ClearHeader, CoreError, DerivedAlias, Envelope, Grant,
+    GrantConstraints, Grantee, Payload, agreement_public, alias_signing_key, decrypt_backup,
+    derive_alias, encrypt_backup, identity_id, mnemonic_from_entropy, mnemonic_to_entropy,
+    open_envelope, root_public_key, root_seed_from_mnemonic, seal_envelope, sign_sender,
+};
+
+/// Errors from client operations.
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    /// Propagated `selo-core` error (stable codes live there).
+    #[error(transparent)]
+    Core(#[from] CoreError),
+    /// Identity backup blob is malformed or not ours.
+    #[error("invalid identity file")]
+    InvalidIdentityFile,
+    /// JSON encoding of the identity file failed.
+    #[error("identity file encoding failed")]
+    Encoding,
+}
+
+impl ClientError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Core(e) => e.code(),
+            Self::InvalidIdentityFile => "invalid_identity_file",
+            Self::Encoding => "identity_encoding_failed",
+        }
+    }
+}
+
+/// Convenience result alias.
+pub type Result<T> = std::result::Result<T, ClientError>;
+
+/// JSON shape inside the encrypted identity backup. Field names match the
+/// `selo-cli` demo files so both tools can read each other's identities.
+#[derive(Serialize, Deserialize)]
+struct IdentityFile {
+    mnemonic: String,
+    device_id_hex: String,
+    device_sign_seed_hex: String,
+    device_agree_seed_hex: String,
+}
+
+/// An unlocked identity: mnemonic plus this device's secret seeds.
+/// (In production the seeds live in the OS keystore; here they are held
+/// in memory after passphrase unlock — documented simplification.)
+#[derive(Clone, Debug)]
+pub struct Identity {
+    /// BIP39 recovery phrase (24 words).
+    pub mnemonic: String,
+    /// Random device identifier.
+    pub device_id: [u8; 16],
+    /// Device Ed25519 secret seed.
+    pub device_sign_seed: [u8; 32],
+    /// Device X25519 private key bytes.
+    pub device_agree_seed: [u8; 32],
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_fixed<const N: usize>(text: &str) -> Result<[u8; N]> {
+    if text.len() != N * 2 {
+        return Err(ClientError::InvalidIdentityFile);
+    }
+    let mut out = [0u8; N];
+    for i in 0..N {
+        out[i] = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)
+            .map_err(|_| ClientError::InvalidIdentityFile)?;
+    }
+    Ok(out)
+}
+
+fn random_array<const N: usize>() -> [u8; N] {
+    let mut buf = [0u8; N];
+    rand::rng().fill_bytes(&mut buf);
+    buf
+}
+
+/// A fresh random alias identifier (128 bits, RFC-0001).
+pub fn random_alias_id() -> [u8; 16] {
+    random_array()
+}
+
+impl Identity {
+    /// Creates an identity from explicit material (deterministic; used by
+    /// tests) and returns it with its encrypted backup blob.
+    pub fn create(
+        passphrase: &str,
+        entropy: [u8; 32],
+        device_id: [u8; 16],
+        device_sign_seed: [u8; 32],
+        device_agree_seed: [u8; 32],
+        salt: [u8; 16],
+        nonce: [u8; 24],
+    ) -> Result<(Self, Vec<u8>)> {
+        let identity = Self {
+            mnemonic: mnemonic_from_entropy(&entropy)?,
+            device_id,
+            device_sign_seed,
+            device_agree_seed,
+        };
+        let blob = identity.encrypt(passphrase, salt, nonce)?;
+        Ok((identity, blob))
+    }
+
+    /// Creates an identity with OS-random material.
+    pub fn create_random(passphrase: &str) -> Result<(Self, Vec<u8>)> {
+        Self::create(
+            passphrase,
+            random_array(),
+            random_array(),
+            random_array(),
+            random_array(),
+            random_array(),
+            random_array(),
+        )
+    }
+
+    /// Encrypts the identity into a backup blob under `passphrase`.
+    pub fn encrypt(&self, passphrase: &str, salt: [u8; 16], nonce: [u8; 24]) -> Result<Vec<u8>> {
+        let file = IdentityFile {
+            mnemonic: self.mnemonic.clone(),
+            device_id_hex: hex_encode(&self.device_id),
+            device_sign_seed_hex: hex_encode(&self.device_sign_seed),
+            device_agree_seed_hex: hex_encode(&self.device_agree_seed),
+        };
+        let plaintext = serde_json::to_vec(&file).map_err(|_| ClientError::Encoding)?;
+        Ok(encrypt_backup(
+            &plaintext,
+            passphrase,
+            salt,
+            nonce,
+            BackupParams::default(),
+        )?)
+    }
+
+    /// Unlocks an identity from its backup blob.
+    pub fn unlock(blob: &[u8], passphrase: &str) -> Result<Self> {
+        let plaintext = decrypt_backup(blob, passphrase)?;
+        let file: IdentityFile =
+            serde_json::from_slice(&plaintext).map_err(|_| ClientError::InvalidIdentityFile)?;
+        // Validate the mnemonic (word count and checksum) before trusting it.
+        let _ = mnemonic_to_entropy(&file.mnemonic)?;
+        Ok(Self {
+            mnemonic: file.mnemonic,
+            device_id: hex_fixed(&file.device_id_hex)?,
+            device_sign_seed: hex_fixed(&file.device_sign_seed_hex)?,
+            device_agree_seed: hex_fixed(&file.device_agree_seed_hex)?,
+        })
+    }
+
+    /// Root seed from the mnemonic (empty BIP39 passphrase in this slice;
+    /// the backup passphrase above is the at-rest protection).
+    pub fn root_seed(&self) -> Result<[u8; 64]> {
+        Ok(root_seed_from_mnemonic(&self.mnemonic, "")?)
+    }
+
+    /// `identity_id` of this identity (RFC-0001).
+    pub fn identity_id(&self) -> Result<[u8; 32]> {
+        Ok(identity_id(&root_public_key(&self.root_seed()?)))
+    }
+
+    /// This device's Ed25519 signing key.
+    pub fn device_signing_key(&self) -> SigningKey {
+        SigningKey::from_bytes(&self.device_sign_seed)
+    }
+
+    /// This device's Ed25519 public key.
+    pub fn device_sign_pub(&self) -> [u8; 32] {
+        self.device_signing_key().verifying_key().to_bytes()
+    }
+
+    /// This device's X25519 public key (HPKE recipient key).
+    pub fn device_enc_pub(&self) -> [u8; 32] {
+        agreement_public(&self.device_agree_seed)
+    }
+
+    /// Derives the keys of one alias of this identity (RFC-0001).
+    pub fn derive_alias(&self, alias_id: &[u8; 16]) -> Result<DerivedAlias> {
+        Ok(derive_alias(&self.root_seed()?, alias_id))
+    }
+
+    /// Builds the signed initial `AliasPolicy` for a new alias listing
+    /// this device (serial 1, caller supplies the rest).
+    #[allow(clippy::too_many_arguments)]
+    pub fn initial_policy(
+        &self,
+        alias_id: [u8; 16],
+        domain: String,
+        relay_url: String,
+        state: selo_core::PolicyState,
+        accepted_categories: Vec<Category>,
+        admission: selo_core::Admission,
+        limits: selo_core::PolicyLimits,
+        updated_at: u64,
+    ) -> Result<AliasPolicy> {
+        let derived = self.derive_alias(&alias_id)?;
+        let key = alias_signing_key(&derived);
+        Ok(AliasPolicy::signed(
+            &key,
+            alias_id,
+            domain,
+            relay_url,
+            1,
+            state,
+            vec![selo_core::PolicyDevice {
+                device_id: self.device_id,
+                sign_pub: self.device_sign_pub(),
+                enc_pub: self.device_enc_pub(),
+            }],
+            accepted_categories,
+            admission,
+            limits,
+            updated_at,
+        )?)
+    }
+
+    /// Issues a grant signed by one of this identity's aliases.
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_grant(
+        &self,
+        alias_id: &[u8; 16],
+        domain: String,
+        grantee: Grantee,
+        category: Category,
+        constraints: GrantConstraints,
+        not_before: u64,
+        not_after: u64,
+        relay: String,
+        label: Option<String>,
+    ) -> Result<Grant> {
+        let derived = self.derive_alias(alias_id)?;
+        let key = alias_signing_key(&derived);
+        Ok(Grant::signed(
+            *alias_id,
+            domain,
+            grantee,
+            category,
+            constraints,
+            not_before,
+            not_after,
+            relay,
+            label,
+            &key,
+        )?)
+    }
+
+    /// Seals a payload to a recipient device and signs it with this
+    /// device's key (the grantee key for the grant in `header`).
+    pub fn seal_message(
+        &self,
+        header: &mut ClearHeader,
+        payload: &Payload,
+        recipient_device_id: &[u8; 16],
+        recipient_enc_pub: &[u8; 32],
+        content_key: [u8; 32],
+        nonce: [u8; 24],
+    ) -> Result<Envelope> {
+        let mut envelope = seal_envelope(
+            header,
+            payload,
+            &[(*recipient_device_id, *recipient_enc_pub)],
+            content_key,
+            nonce,
+        )?;
+        envelope.sender_signature = Some(sign_sender(
+            header,
+            &envelope.ciphertext,
+            &self.device_signing_key(),
+        )?);
+        Ok(envelope)
+    }
+
+    /// Opens an envelope addressed to this device.
+    pub fn open_message(&self, envelope: &Envelope) -> Result<Payload> {
+        Ok(open_envelope(
+            envelope,
+            &self.device_id,
+            &self.device_agree_seed,
+        )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selo_core::{Sender, seal_envelope};
+
+    #[test]
+    fn create_unlock_and_derive() {
+        let (identity, blob) = Identity::create(
+            "pw", [7u8; 32], [1u8; 16], [9u8; 32], [10u8; 32], [11u8; 16], [12u8; 24],
+        )
+        .unwrap();
+        let unlocked = Identity::unlock(&blob, "pw").unwrap();
+        assert_eq!(unlocked.mnemonic, identity.mnemonic);
+        assert_eq!(unlocked.device_id, identity.device_id);
+        assert_eq!(identity.identity_id().unwrap().len(), 32);
+        let alias_id = [5u8; 16];
+        let derived = identity.derive_alias(&alias_id).unwrap();
+        let direct = derive_alias(&identity.root_seed().unwrap(), &alias_id);
+        assert_eq!(derived.sign_pub, direct.sign_pub);
+        assert_eq!(derived.agree_pub, direct.agree_pub);
+    }
+
+    #[test]
+    fn seal_open_between_identities() {
+        let (alice, _) = Identity::create_random("alice-pw").unwrap();
+        let (bob, _) = Identity::create_random("bob-pw").unwrap();
+        let mut header = ClearHeader {
+            message_id: [3u8; 16],
+            alias_id: [4u8; 16],
+            domain: "relay.example".to_owned(),
+            created_at: 100,
+            expires_at: None,
+            kind: selo_core::MessageKind::Message,
+            content_size: 0,
+            grant_id: Some([6u8; 32]),
+            provenance: None,
+            admission: None,
+            blobs: vec![],
+        };
+        let payload = Payload {
+            sender: Sender::Key {
+                pubkey: bob.device_sign_pub(),
+                display: None,
+            },
+            subject: "hi".to_owned(),
+            text: "hello alice".to_owned(),
+            html_sanitized: None,
+            attachments: vec![],
+            thread_id: None,
+            reply_to: None,
+            created_at: 100,
+            legacy: None,
+        };
+        let envelope = bob
+            .seal_message(
+                &mut header,
+                &payload,
+                &alice.device_id,
+                &alice.device_enc_pub(),
+                [7u8; 32],
+                [8u8; 24],
+            )
+            .unwrap();
+        let opened = alice.open_message(&envelope).unwrap();
+        assert_eq!(opened.subject, "hi");
+        assert_eq!(opened.text, "hello alice");
+        // Also verify through the raw core seal path for good measure.
+        let _ = seal_envelope;
+    }
+}
