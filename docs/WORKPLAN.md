@@ -413,6 +413,22 @@ El núcleo criptográfico no se toca durante el spike.
     puede enviar/recibir mensajes reales. ✅ Siguiente: keystore del SO + almacén
     local cifrado en `selo-client`, y eventos SSE desde la app.
 
+- [x] **S29 — Fase 4 (rodaja 3): keystore del SO + almacén local cifrado.** (2026-12-29)
+  - [x] `selo-client::keystore`: trait `Keystore` con memoria (tests) y sistema
+    (`keyring`: Keychain/Credential Manager/Secret Service); la clave del almacén y
+    el backup de identidad viven ahí (`provision_identity`).
+  - [x] `selo-client::store`: SQLite SQLCipher (rusqlite `bundled-sqlcipher`) con
+    clave desde el keystore; tablas de alias, grants (documento firmado) y mensajes
+    abiertos (con adjuntos descifrados), con tests de roundtrip y clave errónea.
+  - [x] App: comandos `identity_create_keystore`/`identity_unlock_keystore` (con
+    auto-unlock al arrancar si ya hay identidad), persistencia de alias/grants al
+    crearlos y de mensajes+adjuntos al abrirlos desde el relay; el backup pegado
+    queda como vía avanzada. Puertas en verde (49 tests, deny/audit sobre 363
+    dependencias; `blessing`/`WTFPL` de SQLite/libtomcrypt en la allowlist).
+  - *Hecho cuando:* la identidad sobrevive reinicios sin secretos en texto plano
+    en la UI, con el almacén cifrado. ✅ Siguiente: eventos SSE en la app y
+    sustitución de los datos simulados restantes (bandeja/lectura reales).
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -462,4 +478,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S25 | Fase 3 cierre: config TOML de `selod`, imagen Docker + servicio en compose, tests de escenarios (caducado/revocado/categoría/firma/replay/oversize) y demo extremo a extremo contra el `selod` de Docker; siguiente: Fase 4 (app integrada) | `ab6a92d` |
 | 2026-12-29 | S26 | Fase 4 rodaja 1: `selo-client` real (identidad/alias/grants/sobre) y comandos IPC Tauri cableados en onboarding/alias/permisos; siguiente: sync HTTP contra `selod` | `3f5a785` |
 | 2026-12-29 | S27 | Notas de revisión externa incorporadas al proyecto (pasarela SMTP como P0, direcciones gateway por servicio, honestidad FS/UX de recuperación, posicionamiento «soberano dentro, compatible fuera»); siguiente: sync HTTP contra `selod` | `0b35b43` |
-| 2026-12-29 | S28 | Fase 4 rodaja 2: sync HTTP en `selo-client` (RFC 9421, registro/grants/blobs/envío/inbox) con test real contra `selod` y paneles reales en la app; siguiente: keystore del SO + almacén local cifrado | — |
+| 2026-12-29 | S28 | Fase 4 rodaja 2: sync HTTP en `selo-client` (RFC 9421, registro/grants/blobs/envío/inbox) con test real contra `selod` y paneles reales en la app; siguiente: keystore del SO + almacén local cifrado | `dd37011` |
+| 2026-12-29 | S29 | Fase 4 rodaja 3: keystore del SO (`keyring`) + almacén local SQLCipher (alias/grants/mensajes persistentes, auto-unlock en la app); siguiente: SSE en la app y bandeja real persistente | — |

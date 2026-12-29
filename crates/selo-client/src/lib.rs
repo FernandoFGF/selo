@@ -18,8 +18,12 @@ use selo_core::{
     open_envelope, root_public_key, root_seed_from_mnemonic, seal_envelope, sign_sender,
 };
 
+pub mod keystore;
+pub mod store;
 pub mod sync;
 
+pub use keystore::{Keystore, MemoryKeystore, SystemKeystore};
+pub use store::{AliasRecord, GrantRecord, LocalStore, MessageRecord};
 pub use sync::{InboxPage, RelayClient, RelayEvent};
 
 /// Errors from client operations.
@@ -45,6 +49,12 @@ pub enum ClientError {
     /// Relay response could not be decoded.
     #[error("invalid relay response")]
     InvalidResponse,
+    /// OS keystore operation failed.
+    #[error("keystore error: {0}")]
+    Keystore(String),
+    /// Local encrypted store operation failed.
+    #[error("local store error: {0}")]
+    Store(String),
 }
 
 impl ClientError {
@@ -56,6 +66,8 @@ impl ClientError {
             Self::Encoding => "identity_encoding_failed",
             Self::Http { .. } => "http_error",
             Self::InvalidResponse => "invalid_response",
+            Self::Keystore(_) => "keystore_error",
+            Self::Store(_) => "store_error",
         }
     }
 }
@@ -330,6 +342,48 @@ impl Identity {
     }
 }
 
+/// An identity unlocked from the keystore plus its encrypted local store.
+pub struct ProvisionedClient {
+    /// The unlocked identity.
+    pub identity: Identity,
+    /// Encrypted local store (aliases, grants, opened messages).
+    pub store: LocalStore,
+}
+
+/// Provisions (or reuses) the keystore-held identity and opens the local
+/// store: the store key and the encrypted identity backup live in the OS
+/// keystore, so unlocking needs no pasted secrets — the OS prompts once
+/// per app access as configured there.
+pub fn provision_identity(
+    keystore: &dyn Keystore,
+    store_path: &std::path::Path,
+) -> Result<ProvisionedClient> {
+    let store_key: [u8; 32] = match keystore.get("store-key")? {
+        Some(bytes) => bytes
+            .try_into()
+            .map_err(|_| ClientError::Keystore("bad store key length".to_owned()))?,
+        None => {
+            let key = random_array::<32>();
+            keystore.set("store-key", &key)?;
+            key
+        }
+    };
+    // The keystore already protects these values; the backup passphrase
+    // derived from the store key keeps the blob format identical to the
+    // CLI flow (defense in depth if a keystore value is ever exported).
+    let backup_passphrase = hex_encode(&store_key);
+    let identity = match keystore.get("identity-backup")? {
+        Some(blob) => Identity::unlock(&blob, &backup_passphrase)?,
+        None => {
+            let (identity, blob) = Identity::create_random(&backup_passphrase)?;
+            keystore.set("identity-backup", &blob)?;
+            identity
+        }
+    };
+    let store = LocalStore::open(store_path, &store_key)?;
+    Ok(ProvisionedClient { identity, store })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +404,31 @@ mod tests {
         let direct = derive_alias(&identity.root_seed().unwrap(), &alias_id);
         assert_eq!(derived.sign_pub, direct.sign_pub);
         assert_eq!(derived.agree_pub, direct.agree_pub);
+    }
+
+    #[test]
+    fn provision_keystore_and_store_persist_across_reopen() {
+        let path =
+            std::env::temp_dir().join(format!("selo-client-provision-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let ks = MemoryKeystore::new();
+        let first = provision_identity(&ks, &path).unwrap();
+        let identity_id = first.identity.identity_id().unwrap();
+        first
+            .store
+            .put_alias(&AliasRecord {
+                alias_id: [2u8; 16],
+                label: "Personal".to_owned(),
+                address: "abc@relay.example".to_owned(),
+                sign_pub: [3u8; 32],
+                agree_pub: [4u8; 32],
+            })
+            .unwrap();
+        drop(first);
+        let second = provision_identity(&ks, &path).unwrap();
+        assert_eq!(second.identity.identity_id().unwrap(), identity_id);
+        assert_eq!(second.store.list_aliases().unwrap().len(), 1);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

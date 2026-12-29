@@ -5,7 +5,9 @@ import {
   bytesToBase64,
   grantIssue,
   identityCreate,
+  identityCreateKeystore,
   identityUnlock,
+  identityUnlockKeystore,
   relayFetchInbox,
   relayRegisterAlias,
   relaySend,
@@ -108,14 +110,43 @@ function App() {
 
   useEffect(() => {
     sessionSnapshot()
-      .then((s) => {
+      .then(async (s) => {
         setRealAliases(s.aliases);
         setRealGrants(s.grants);
+        if (s.has_identity) {
+          try {
+            setIdentityInfo(await identityUnlockKeystore());
+          } catch {
+            /* keystore locked/unavailable: onboarding panel will say so */
+          }
+        }
       })
       .catch(() => {
         /* browser-only dev: backend unavailable, simulated data remains */
       });
   }, []);
+
+  async function handleIdentityCreateKeystore() {
+    try {
+      const info = await identityCreateKeystore();
+      setIdentityInfo(info);
+      setBackendError("");
+      setNotice("Identity created in system keystore (real, local).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
+
+  async function handleIdentityUnlockKeystore() {
+    try {
+      const info = await identityUnlockKeystore();
+      setIdentityInfo(info);
+      setBackendError("");
+      setNotice("Identity unlocked from system keystore (real, local).");
+    } catch (e) {
+      setBackendError(String(e));
+    }
+  }
 
   async function handleIdentityCreate() {
     try {
@@ -790,8 +821,20 @@ function App() {
                   onChange={(e) => setPassphrase(e.currentTarget.value)}
                 />
               </label>
+              <button
+                type="button"
+                onClick={() => void handleIdentityCreateKeystore()}
+              >
+                Create identity (system keystore)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleIdentityUnlockKeystore()}
+              >
+                Unlock from keystore
+              </button>
               <button type="button" onClick={() => void handleIdentityCreate()}>
-                Create identity
+                Create identity (passphrase backup, advanced)
               </button>
             </div>
             {identityInfo?.mnemonic && (

@@ -1,11 +1,11 @@
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use selo_client::Identity;
+use selo_client::{Identity, Keystore, ProvisionedClient, SystemKeystore};
 use selo_core::base32::{decode_alias_id, encode_alias_id};
 use selo_core::{Category, GrantConstraints, Grantee};
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -15,8 +15,27 @@ fn greet(name: &str) -> String {
 #[derive(Default)]
 struct Session {
     identity: Option<Identity>,
+    provisioned: Option<ProvisionedClient>,
     aliases: Vec<AliasInfo>,
     grants: Vec<GrantInfo>,
+}
+
+fn active_identity(session: &Session) -> Option<&Identity> {
+    session
+        .provisioned
+        .as_ref()
+        .map(|p| &p.identity)
+        .or(session.identity.as_ref())
+}
+
+fn cloned_active_identity(session: &Session) -> Option<Identity> {
+    active_identity(session).cloned()
+}
+
+fn provision_with_keystore(app: &tauri::AppHandle) -> Result<ProvisionedClient, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    selo_client::provision_identity(&SystemKeystore::default(), &dir.join("store.db"))
+        .map_err(|e| e.to_string())
 }
 
 struct SessionState(Mutex<Session>);
@@ -91,7 +110,53 @@ async fn identity_create(
     let (identity, blob) =
         Identity::create_random(&passphrase).map_err(|e| e.to_string())?;
     let info = info_of(&identity, Some(identity.mnemonic.clone()), blob.clone())?;
-    state.0.lock().unwrap().identity = Some(identity);
+    {
+        let mut session = state.0.lock().unwrap();
+        session.provisioned = None;
+        session.identity = Some(identity);
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+async fn identity_create_keystore(
+    app: tauri::AppHandle,
+    state: State<'_, SessionState>,
+) -> Result<IdentityInfo, String> {
+    let existed = SystemKeystore::default()
+        .get("identity-backup")
+        .map_err(|e| e.to_string())?
+        .is_some();
+    let provisioned = provision_with_keystore(&app)?;
+    let info = info_of(
+        &provisioned.identity,
+        if existed {
+            None
+        } else {
+            Some(provisioned.identity.mnemonic.clone())
+        },
+        Vec::new(),
+    )?;
+    {
+        let mut session = state.0.lock().unwrap();
+        session.identity = None;
+        session.provisioned = Some(provisioned);
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+async fn identity_unlock_keystore(
+    app: tauri::AppHandle,
+    state: State<'_, SessionState>,
+) -> Result<IdentityInfo, String> {
+    let provisioned = provision_with_keystore(&app)?;
+    let info = info_of(&provisioned.identity, None, Vec::new())?;
+    {
+        let mut session = state.0.lock().unwrap();
+        session.identity = None;
+        session.provisioned = Some(provisioned);
+    }
     Ok(info)
 }
 
@@ -103,7 +168,11 @@ async fn identity_unlock(
 ) -> Result<IdentityInfo, String> {
     let identity = Identity::unlock(&backup, &passphrase).map_err(|e| e.to_string())?;
     let info = info_of(&identity, None, Vec::new())?;
-    state.0.lock().unwrap().identity = Some(identity);
+    {
+        let mut session = state.0.lock().unwrap();
+        session.provisioned = None;
+        session.identity = Some(identity);
+    }
     Ok(info)
 }
 
@@ -115,9 +184,7 @@ fn alias_create(
 ) -> Result<AliasInfo, String> {
     let domain = domain.unwrap_or_else(|| "relay.example".to_owned());
     let mut session = state.0.lock().unwrap();
-    let identity = session
-        .identity
-        .as_ref()
+    let identity = active_identity(&session)
         .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?;
     let alias_id = selo_client::random_alias_id();
     let derived = identity
@@ -130,6 +197,17 @@ fn alias_create(
         alias_id: alias_id_text,
         sign_pub: hex_encode(&derived.sign_pub),
     };
+    if let Some(prov) = &session.provisioned {
+        prov.store
+            .put_alias(&selo_client::AliasRecord {
+                alias_id,
+                label: info.label.clone(),
+                address: info.address.clone(),
+                sign_pub: derived.sign_pub,
+                agree_pub: derived.agree_pub,
+            })
+            .map_err(|e| e.to_string())?;
+    }
     session.aliases.push(info.clone());
     Ok(info)
 }
@@ -149,9 +227,7 @@ fn grant_issue(
     state: State<'_, SessionState>,
 ) -> Result<GrantInfo, String> {
     let session = state.0.lock().unwrap();
-    let identity = session
-        .identity
-        .as_ref()
+    let identity = active_identity(&session)
         .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?;
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
     let category = Category::from_wire_str(&category).map_err(|e| e.to_string())?;
@@ -197,6 +273,17 @@ fn grant_issue(
         },
         category: category.as_str().to_owned(),
     };
+    if let Some(prov) = &session.provisioned {
+        prov.store
+            .put_grant(&selo_client::GrantRecord {
+                grant_id: grant.grant_id,
+                alias_id: alias_bytes,
+                grantee: info.grantee.clone(),
+                category: info.category.clone(),
+                doc: grant.to_bytes().map_err(|e| e.to_string())?,
+            })
+            .map_err(|e| e.to_string())?;
+    }
     drop(session);
     state.0.lock().unwrap().grants.push(info.clone());
     Ok(info)
@@ -236,9 +323,7 @@ async fn relay_register_alias(
 ) -> Result<AliasInfo, String> {
     let identity = {
         let session = state.0.lock().unwrap();
-        session
-            .identity
-            .clone()
+        cloned_active_identity(&session)
             .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
     };
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
@@ -287,9 +372,7 @@ async fn relay_send(
 ) -> Result<String, String> {
     let identity = {
         let session = state.0.lock().unwrap();
-        session
-            .identity
-            .clone()
+        cloned_active_identity(&session)
             .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
     };
     let mut header = selo_core::ClearHeader {
@@ -356,9 +439,7 @@ async fn relay_fetch_inbox(
 ) -> Result<Vec<OpenedMessageInfo>, String> {
     let identity = {
         let session = state.0.lock().unwrap();
-        session
-            .identity
-            .clone()
+        cloned_active_identity(&session)
             .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
     };
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
@@ -394,6 +475,32 @@ async fn relay_fetch_inbox(
             .is_ok(),
             _ => false,
         };
+        // Persist opened messages (and decrypted attachments) locally
+        // when a keystore-provisioned store is active.
+        let (attachment_name, attachment_data) = match payload.attachments.first() {
+            Some(att) => {
+                let data = match client.download_blob(&alias_key, &att.blob_id).await {
+                    Ok(ct) => selo_core::decrypt_blob(&att.blob_id, &ct, &att.key, &att.nonce).ok(),
+                    Err(_) => None,
+                };
+                (Some(att.filename.clone()), data)
+            }
+            None => (None, None),
+        };
+        {
+            let session = state.0.lock().unwrap();
+            if let Some(prov) = &session.provisioned {
+                let _ = prov.store.put_message(&selo_client::MessageRecord {
+                    message_id: envelope.clear_header.message_id,
+                    alias_id: alias_bytes,
+                    sender: sender.clone(),
+                    subject: payload.subject.clone(),
+                    text: payload.text.clone(),
+                    attachment_name,
+                    attachment_data,
+                });
+            }
+        }
         out.push(OpenedMessageInfo {
             subject: payload.subject,
             text: payload.text,
@@ -407,6 +514,36 @@ async fn relay_fetch_inbox(
 #[tauri::command]
 fn session_snapshot(state: State<'_, SessionState>) -> Result<SessionSnapshot, String> {
     let session = state.0.lock().unwrap();
+    if let Some(prov) = &session.provisioned {
+        let aliases = prov
+            .store
+            .list_aliases()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(|r| AliasInfo {
+                label: r.label.clone(),
+                address: r.address.clone(),
+                alias_id: encode_alias_id(&r.alias_id),
+                sign_pub: hex_encode(&r.sign_pub),
+            })
+            .collect();
+        let grants = prov
+            .store
+            .list_grants()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(|r| GrantInfo {
+                grant_id: hex_encode(&r.grant_id),
+                grantee: r.grantee.clone(),
+                category: r.category.clone(),
+            })
+            .collect();
+        return Ok(SessionSnapshot {
+            has_identity: true,
+            aliases,
+            grants,
+        });
+    }
     Ok(SessionSnapshot {
         has_identity: session.identity.is_some(),
         aliases: session.aliases.clone(),
@@ -423,6 +560,8 @@ pub fn run() {
             greet,
             identity_create,
             identity_unlock,
+            identity_create_keystore,
+            identity_unlock_keystore,
             alias_create,
             grant_issue,
             relay_register_alias,
