@@ -43,7 +43,10 @@
   **Instalado:** Rust estable **1.101.0** vía rustup en `~/.cargo`/`~/.rustup`, sin
   modificar el perfil (usar `. "$HOME/.cargo/env"`). **Instalado:** Node LTS **v26.15.1**
   y `pnpm` **12.31.0** en `~/.local/node` (tarball oficial verificado por SHA-256; usar
-  `export PATH="$HOME/.local/node/bin:$PATH"`). `brew` sí está. Nota: en mi shell, `rustup` no valida el certificado de
+  `export PATH="$HOME/.local/node/bin:$PATH"`). **Docker:** OrbStack 2.3.2 (instalado por
+  el usuario, verificado); `infra/docker-compose.yml` corriendo con Postgres sano en
+  `:5432` y RustFS/S3 sano en `:9000` (MinIO comunitario retirado upstream en 2026).
+  `brew` sí está. Nota: en mi shell, `rustup` no valida el certificado de
   `static.rust-lang.org` a través del proxy DoH; se instaló desde un espejo HTTP local
   con los hashes del canal verificados. Si un `rustup update` falla por TLS, repetir eso.
   El toolchain `stable` local está enlazado como `1.101.0-aarch64-apple-darwin` para que
@@ -286,6 +289,21 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* un sobre con permiso entra por HTTP firmado y otro sin firma/PoW
     se rechaza, con tests. ✅
 
+- [x] **S21 — Fase 3 (rodaja 3): Docker + persistencia Postgres.** (2026-12-29)
+  - [x] OrbStack 2.3.2 instalado por el usuario y verificado (`docker` 29.10.2,
+    Compose v5.8.1). `infra/docker-compose.yml` levantado: Postgres 17 sano y
+    RustFS (S3) sano en `:9000/health` — MinIO comunitario desapareció de Docker
+    Hub/Quay en 2026 (repo archivado), así que el servicio S3 usa RustFS.
+  - [x] Persistencia Postgres con sqlx: migraciones versionadas en `migrations/`
+    (runner idempotente propio, sin el feature `macros` de sqlx para no arrastrar
+    drivers SQLite/MySQL con vulnerabilidades), hidratación al arrancar y
+    write-through transaccional en alias/grants/revocaciones/retos/mensajes/uso/blobs.
+    Sin `SELO_DATABASE_URL`, `selod` sigue en memoria para tests.
+  - [x] Test de persistencia contra Postgres real (roundtrip con estado nuevo
+    hidratado desde la BD) en local y job `relay-db` en CI con servicio Postgres.
+  - *Hecho cuando:* el relay persiste en Postgres y se rehidrata tras reiniciar. ✅
+    Siguiente: blobs a S3 (RustFS), retención/janitor, SSE y atestación DNS.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -327,4 +345,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S17 | Fase 2 rodaja 3: BIP39, atestación `_selo`, respaldo Argon2id `SELOBAK1` y vectores RFC-0004 (RFC 9421 + PoW); 23 tests y deny/audit en verde; siguiente: property/fuzz + CLI `selo-dev` | `7288f3e` |
 | 2026-12-29 | S18 | Fase 2 cierre: proptest + 4 fuzz targets (1.000 runs c/u sin crashes) + CLI `selo-dev` con demo A→B completa; siguiente: Fase 3 (relay MVP `selod`) | `06ccdf8` |
 | 2026-12-29 | S19 | Fase 3 rodaja 1: `selod` (axum) con descubrimiento/política/grants/revocaciones/usage en memoria + `docker-compose.yml` (Postgres/MinIO, sin validar con Docker: no instalado); siguiente: persistencia Postgres + auth RFC 9421 | `ca76898` |
-| 2026-12-29 | S20 | Fase 3 rodaja 2: auth RFC 9421 con roles + `POST /v1/messages` (admisión PoW/grants, cuota atómica, idempotencia, clasificación legacy), inbox/events y blobs en memoria; siguiente: persistencia Postgres/S3 (requiere instalar Docker) | — |
+| 2026-12-29 | S20 | Fase 3 rodaja 2: auth RFC 9421 con roles + `POST /v1/messages` (admisión PoW/grants, cuota atómica, idempotencia, clasificación legacy), inbox/events y blobs en memoria; siguiente: persistencia Postgres/S3 (requiere instalar Docker) | `4de8c80` |
+| 2026-12-29 | S21 | Fase 3 rodaja 3: Docker verificado (OrbStack), compose levantado (Postgres + RustFS S3; MinIO retirado upstream en 2026) y persistencia Postgres (sqlx, migraciones, hidratación + write-through); siguiente: blobs a S3, retención/janitor, SSE, DNS `_selo` | — |

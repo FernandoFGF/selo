@@ -36,6 +36,30 @@ jobs:
       - name: cargo audit
         run: cargo audit
 
+  relay-db:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: selo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d selo_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Relay tests against Postgres
+        env:
+          SELO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/selo_test
+        run: cargo test -p selo-relay --test api postgres_persistence_roundtrip
+
   ui:
     runs-on: ubuntu-latest
     defaults:

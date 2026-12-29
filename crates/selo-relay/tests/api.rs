@@ -660,3 +660,96 @@ async fn blob_upload_download_and_auth() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_persistence_roundtrip() {
+    let Ok(url) = std::env::var("SELO_TEST_DATABASE_URL") else {
+        eprintln!("skipping postgres test: SELO_TEST_DATABASE_URL unset");
+        return;
+    };
+    let (alias_id, derived, key) = fixture();
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+    let pool = sqlx::PgPool::connect(&url).await.expect("connect test db");
+    selo_relay::run_migrations(&pool).await.expect("migrate");
+    sqlx::query("DELETE FROM aliases WHERE alias_id = $1")
+        .bind(alias_id.as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let policy_doc = signed_policy(alias_id, &derived, &key, 1)
+        .to_bytes()
+        .unwrap();
+    let grant = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Key { pubkey: [9u8; 32] },
+        Category::Documents,
+        GrantConstraints {
+            max_messages: 10,
+            period_days: 30,
+            rate_per_day: 2,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        1_767_225_600,
+        1_798_761_600,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+
+    {
+        let app = router(
+            selo_relay::AppState::with_pool("relay.example", pool.clone())
+                .await
+                .unwrap(),
+        );
+        let (status, _) =
+            request_signed(app.clone(), "POST", "/v1/aliases", policy_doc.clone(), &key).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, _) = request_signed(
+            app.clone(),
+            "POST",
+            &format!("/v1/aliases/{alias_text}/grants"),
+            grant.to_bytes().unwrap(),
+            &key,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+
+    // Fresh state hydrated from Postgres sees alias, policy and grant.
+    let app = router(
+        selo_relay::AppState::with_pool("relay.example", pool.clone())
+            .await
+            .unwrap(),
+    );
+    let (status, body) = request(
+        app.clone(),
+        "GET",
+        &format!("/v1/aliases/{alias_text}/policy"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, policy_doc);
+    let (status, body) = request_signed(
+        app.clone(),
+        "GET",
+        &format!("/v1/aliases/{alias_text}/usage"),
+        vec![],
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let usage: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(usage["grants"].as_array().unwrap().len(), 1);
+
+    sqlx::query("DELETE FROM aliases WHERE alias_id = $1")
+        .bind(alias_id.as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+}

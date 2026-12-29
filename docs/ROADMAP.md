@@ -37,8 +37,8 @@ Blood.
       **Rust + Tauri 2**. Notas en `spikes/blood/NOTAS.md`, seguimiento en
       [`WORKPLAN.md`](./WORKPLAN.md).
 - [x] `rust-toolchain.toml` (1.101.0) y workspace Rust con CI base (S8, 2026-12-28).
-- [x] `infra/docker-compose.yml` (Postgres + MinIO) (S19; pendiente validar con Docker
-      instalado).
+- [x] `infra/docker-compose.yml` (Postgres + RustFS/S3) (S19–S21, validado corriendo
+      con OrbStack; MinIO comunitario retirado upstream en 2026).
 
 **Criterio de salida:** CI verde con workspace vacío; spec v0.1 revisable; anexo del spike
 Blood escrito; decisiones abiertas de §12 de PLAN.md respondidas o registradas.
@@ -110,9 +110,8 @@ abre y verifica); manipular cualquier byte relevante falla; vectores congelados.
 **Objetivo:** relay auto-hospedable que entrega mensajes cifrados y hace cumplir permisos,
 cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 
-- [ ] Modelo de datos (migraciones `sqlx`): `aliases`, `grants`, `revocations`, `usage`,
-      `challenges`, `messages`, `blobs`. (Estructuras en memoria ✅ S19–S20; Postgres
-      pendiente de Docker.)
+- [x] Modelo de datos (migraciones `sqlx`): `aliases`, `grants`, `revocations`, `usage`,
+      `challenges`, `messages`, `blobs` (S21; blobs en Postgres hasta moverlos a S3).
 - [x] Autenticación por firma HTTP (RFC 9421, Ed25519): canonicalización, nonce, ventana
       temporal, claves de alias y `grantee` (S20; atestación DNS de grantees pendiente).
 - [x] `POST /v1/aliases`, `POST/GET policy`, `GET /.well-known/selo` (S19, en memoria;

@@ -1,4 +1,7 @@
-# SELO relay development infrastructure: PostgreSQL + MinIO (S3).
+# SELO relay development infrastructure: PostgreSQL + an S3 server.
+# NOTE (2026-12): the community MinIO images were withdrawn from Docker Hub
+# and Quay (upstream archived); RustFS (S3-compatible) is used for local dev
+# until the relay's object storage is configured against a chosen S3 backend.
 # Local development only — change every credential before any real deployment.
 services:
   postgres:
@@ -17,23 +20,22 @@ services:
       timeout: 3s
       retries: 12
 
-  minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    command: server /data --console-address ":9001"
+  s3:
+    image: rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: minioadmin
     ports:
       - "9000:9000"
       - "9001:9001"
     volumes:
-      - miniodata:/data
+      - s3data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000"]
       interval: 5s
       timeout: 3s
       retries: 12
 
 volumes:
   pgdata:
-  miniodata:
+  s3data:

@@ -3,11 +3,15 @@
 //! Phase 3: RFC 9421 request authentication with roles, alias registry
 //! and signed policies, grant/revocation registration, message delivery
 //! with admission (grants / PoW contact requests), atomic quota counters,
-//! idempotency, inbox/events, usage and encrypted blobs. State is held
-//! in memory behind the handlers for now; Postgres persistence (sqlx)
-//! and S3 blob storage land in the next slice behind the same API.
+//! idempotency, inbox/events, usage and encrypted blobs.
+//!
+//! Persistence: when built with `AppState::with_database_url` (or
+//! `SELO_DATABASE_URL` in `selod`), state is mirrored to Postgres via
+//! sqlx (migrations in `migrations/`) and hydrated at startup; blob
+//! ciphertext currently lives in Postgres too (S3 object storage is a
+//! later slice). Without a database the relay runs in-memory for tests.
 //! Domain attestation DNS lookups for `domain`/`bridge` grantees are
-//! also deferred to that slice (grantee key matching is enforced here).
+//! deferred (grantee key matching is enforced here).
 //! The relay never sees plaintext and never handles money (ADR-0003).
 
 pub mod auth;
@@ -40,12 +44,15 @@ struct Challenge {
 }
 
 /// A stored envelope with its server-assigned sequence and space.
+#[derive(Clone)]
 struct StoredMessage {
     seq: u64,
     envelope_bytes: Vec<u8>,
     sha256: [u8; 32],
     space: String,
-    kind: &'static str,
+    kind: String,
+    grant_id: Option<[u8; 32]>,
+    accepted_at: u64,
 }
 
 /// Stored per-alias relay state (in-memory skeleton).
@@ -67,6 +74,7 @@ struct StoredBlob {
     ciphertext: Vec<u8>,
     uploader: [u8; 32],
     alias_id: Option<[u8; 16]>,
+    expires_at: u64,
 }
 
 /// Shared relay state.
@@ -77,6 +85,7 @@ pub struct AppState {
     aliases: Arc<RwLock<HashMap<[u8; 16], StoredAlias>>>,
     blobs: Arc<RwLock<HashMap<[u8; 32], StoredBlob>>>,
     nonces: Arc<Mutex<HashMap<(String, String), u64>>>,
+    pool: Option<sqlx::PgPool>,
 }
 
 impl AppState {
@@ -87,7 +96,216 @@ impl AppState {
             aliases: Arc::new(RwLock::new(HashMap::new())),
             blobs: Arc::new(RwLock::new(HashMap::new())),
             nonces: Arc::new(Mutex::new(HashMap::new())),
+            pool: None,
         }
+    }
+
+    /// Creates state backed by Postgres: connects, migrates and hydrates
+    /// the in-memory mirrors from the database.
+    pub async fn with_database_url(
+        domain: impl Into<String>,
+        database_url: &str,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let pool = sqlx::PgPool::connect(database_url).await?;
+        Self::with_pool(domain, pool).await
+    }
+
+    /// Creates state backed by an existing Postgres pool (migrates and
+    /// hydrates). Used by `selod` startup and integration tests.
+    pub async fn with_pool(
+        domain: impl Into<String>,
+        pool: sqlx::PgPool,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        run_migrations(&pool).await?;
+        let state = Self {
+            domain: domain.into(),
+            aliases: Arc::new(RwLock::new(HashMap::new())),
+            blobs: Arc::new(RwLock::new(HashMap::new())),
+            nonces: Arc::new(Mutex::new(HashMap::new())),
+            pool: Some(pool),
+        };
+        state.hydrate().await?;
+        Ok(state)
+    }
+
+    async fn hydrate(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use sqlx::Row;
+        let Some(pool) = &self.pool else {
+            return Ok(());
+        };
+        let mut aliases = self.aliases.write().await;
+        for row in sqlx::query("SELECT alias_id, policy_doc FROM aliases ORDER BY alias_id")
+            .fetch_all(pool)
+            .await?
+        {
+            let alias_id: Vec<u8> = row.try_get("alias_id")?;
+            let doc: Vec<u8> = row.try_get("policy_doc")?;
+            let policy = AliasPolicy::from_bytes(&doc)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+            let key: [u8; 16] = alias_id.try_into().map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "alias_id length")
+            })?;
+            aliases.insert(
+                key,
+                StoredAlias {
+                    policy,
+                    doc,
+                    grants: HashMap::new(),
+                    revocations: HashSet::new(),
+                    usage_periods: HashMap::new(),
+                    grant_timestamps: HashMap::new(),
+                    challenges: HashMap::new(),
+                    messages: Vec::new(),
+                    message_index: HashMap::new(),
+                    device_progress: HashMap::new(),
+                },
+            );
+        }
+        for row in sqlx::query("SELECT alias_id, doc FROM grants")
+            .fetch_all(pool)
+            .await?
+        {
+            let alias_id: Vec<u8> = row.try_get("alias_id")?;
+            let doc: Vec<u8> = row.try_get("doc")?;
+            let alias_key: [u8; 16] = alias_id.as_slice().try_into().map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "alias_id length")
+            })?;
+            if let Ok(grant) = Grant::from_bytes(&doc)
+                && let Some(stored) = aliases.get_mut(&alias_key)
+            {
+                stored.grants.insert(grant.grant_id, grant);
+            }
+        }
+        for row in sqlx::query("SELECT alias_id, grant_id FROM revocations")
+            .fetch_all(pool)
+            .await?
+        {
+            let alias_id: Vec<u8> = row.try_get("alias_id")?;
+            let grant_id: Vec<u8> = row.try_get("grant_id")?;
+            if let (Ok(a), Ok(g)) = (
+                <[u8; 16]>::try_from(alias_id.as_slice()),
+                <[u8; 32]>::try_from(grant_id.as_slice()),
+            ) && let Some(stored) = aliases.get_mut(&a)
+            {
+                stored.revocations.insert(g);
+            }
+        }
+        for row in sqlx::query("SELECT grant_id, period_start, count FROM usage")
+            .fetch_all(pool)
+            .await?
+        {
+            let grant_id: Vec<u8> = row.try_get("grant_id")?;
+            let period_start: i64 = row.try_get("period_start")?;
+            let count: i64 = row.try_get("count")?;
+            if let Ok(g) = <[u8; 32]>::try_from(grant_id.as_slice())
+                && let Ok(start) = u64::try_from(period_start)
+                && let Ok(count) = u64::try_from(count)
+            {
+                for stored in aliases.values_mut() {
+                    if stored.grants.contains_key(&g) {
+                        stored.usage_periods.insert((g, start), count);
+                    }
+                }
+            }
+        }
+        for row in sqlx::query(
+            "SELECT challenge_id, alias_id, difficulty, expires_at, used FROM challenges",
+        )
+        .fetch_all(pool)
+        .await?
+        {
+            let challenge_id: Vec<u8> = row.try_get("challenge_id")?;
+            let alias_id: Vec<u8> = row.try_get("alias_id")?;
+            let difficulty: i32 = row.try_get("difficulty")?;
+            let expires_at: i64 = row.try_get("expires_at")?;
+            let used: bool = row.try_get("used")?;
+            if let Ok(c) = <[u8; 32]>::try_from(challenge_id.as_slice())
+                && let Ok(a) = <[u8; 16]>::try_from(alias_id.as_slice())
+                && let Ok(exp) = u64::try_from(expires_at)
+                && let Some(stored) = aliases.get_mut(&a)
+            {
+                stored.challenges.insert(
+                    c,
+                    Challenge {
+                        difficulty: difficulty.max(0) as u32,
+                        expires_at: exp,
+                        used,
+                    },
+                );
+            }
+        }
+        for row in sqlx::query(
+            "SELECT alias_id, seq, message_id, envelope, sha256, space, kind, grant_id, accepted_at \
+             FROM messages ORDER BY alias_id, seq",
+        )
+        .fetch_all(pool)
+        .await?
+        {
+            let alias_id: Vec<u8> = row.try_get("alias_id")?;
+            let seq: i64 = row.try_get("seq")?;
+            let message_id: Vec<u8> = row.try_get("message_id")?;
+            let envelope: Vec<u8> = row.try_get("envelope")?;
+            let sha: Vec<u8> = row.try_get("sha256")?;
+            let space: String = row.try_get("space")?;
+            let kind: String = row.try_get("kind")?;
+            let grant_id: Option<Vec<u8>> = row.try_get("grant_id")?;
+            let accepted_at: i64 = row.try_get("accepted_at")?;
+            let a = <[u8; 16]>::try_from(alias_id.as_slice()).ok();
+            let mid = <[u8; 16]>::try_from(message_id.as_slice()).ok();
+            let sha_arr = <[u8; 32]>::try_from(sha.as_slice()).ok();
+            let gid = grant_id
+                .as_deref()
+                .and_then(|b| <[u8; 32]>::try_from(b).ok());
+            if let (Some(a), Some(mid), Some(sha_arr), Ok(seq), Ok(accepted_at)) =
+                (a, mid, sha_arr, u64::try_from(seq), u64::try_from(accepted_at))
+                && let Some(stored) = aliases.get_mut(&a)
+            {
+                let index = stored.messages.len();
+                stored.message_index.insert((a, mid), index);
+                if let Some(g) = gid {
+                    stored.grant_timestamps.entry(g).or_default().push(accepted_at);
+                }
+                stored.messages.push(StoredMessage {
+                    seq,
+                    envelope_bytes: envelope,
+                    sha256: sha_arr,
+                    space,
+                    kind,
+                    grant_id: gid,
+                    accepted_at,
+                });
+            }
+        }
+        drop(aliases);
+        let mut blobs = self.blobs.write().await;
+        for row in
+            sqlx::query("SELECT blob_id, ciphertext, uploader, alias_id, expires_at FROM blobs")
+                .fetch_all(pool)
+                .await?
+        {
+            let blob_id: Vec<u8> = row.try_get("blob_id")?;
+            let ciphertext: Vec<u8> = row.try_get("ciphertext")?;
+            let uploader: Vec<u8> = row.try_get("uploader")?;
+            let alias_id: Option<Vec<u8>> = row.try_get("alias_id")?;
+            let expires_at: i64 = row.try_get("expires_at")?;
+            if let (Ok(bid), Ok(up)) = (
+                <[u8; 32]>::try_from(blob_id.as_slice()),
+                <[u8; 32]>::try_from(uploader.as_slice()),
+            ) {
+                blobs.insert(
+                    bid,
+                    StoredBlob {
+                        ciphertext,
+                        uploader: up,
+                        alias_id: alias_id
+                            .as_deref()
+                            .and_then(|b| <[u8; 16]>::try_from(b).ok()),
+                        expires_at: u64::try_from(expires_at).unwrap_or(0),
+                    },
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Records a nonce until `expires`; returns false if already seen
@@ -108,6 +326,189 @@ impl AppState {
         seen.insert(key, expires);
         true
     }
+}
+
+/// Runs the embedded migrations against `pool` (idempotent via a
+/// `schema_migrations` ledger; avoids the sqlx `macros` feature, whose
+/// driver fan-out pulls unused database backends into the lockfile).
+pub async fn run_migrations(
+    pool: &sqlx::PgPool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    const MIGRATION_1: &str = include_str!("../../../migrations/0001_init.sql");
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    )
+    .execute(pool)
+    .await?;
+    // Tolerate databases previously migrated by the sqlx macro runner
+    // (ledger row absent but tables present): record and skip.
+    let applied: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = '0001') \
+         OR to_regclass('public.aliases') IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await?;
+    if applied {
+        sqlx::query(
+            "INSERT INTO schema_migrations (version) VALUES ('0001') ON CONFLICT DO NOTHING",
+        )
+        .execute(pool)
+        .await?;
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql(MIGRATION_1).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO schema_migrations (version) VALUES ('0001')")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+type PersistResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+async fn persist_alias(
+    pool: &sqlx::PgPool,
+    alias_id: &[u8; 16],
+    policy: &AliasPolicy,
+    doc: &[u8],
+) -> PersistResult {
+    sqlx::query(
+        "INSERT INTO aliases (alias_id, sign_pub, policy_serial, policy_doc, state) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (alias_id) DO UPDATE SET sign_pub = EXCLUDED.sign_pub, \
+           policy_serial = EXCLUDED.policy_serial, policy_doc = EXCLUDED.policy_doc, \
+           state = EXCLUDED.state, updated_at = now()",
+    )
+    .bind(alias_id.as_slice())
+    .bind(policy.sign_pub.as_slice())
+    .bind(policy.policy_serial as i64)
+    .bind(doc)
+    .bind(policy.state.as_str())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn persist_grant(pool: &sqlx::PgPool, alias_id: &[u8; 16], grant: &Grant) -> PersistResult {
+    sqlx::query(
+        "INSERT INTO grants (grant_id, alias_id, category, doc) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (grant_id) DO NOTHING",
+    )
+    .bind(grant.grant_id.as_slice())
+    .bind(alias_id.as_slice())
+    .bind(grant.category.as_str())
+    .bind(grant.to_bytes()?)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn persist_revocation(pool: &sqlx::PgPool, revocation: &Revocation) -> PersistResult {
+    sqlx::query(
+        "INSERT INTO revocations (alias_id, grant_id, doc, revoked_at) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (alias_id, grant_id) DO NOTHING",
+    )
+    .bind(revocation.alias_id.as_slice())
+    .bind(revocation.grant_id.as_slice())
+    .bind(revocation.to_bytes()?)
+    .bind(revocation.revoked_at as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn persist_challenge(
+    pool: &sqlx::PgPool,
+    alias_id: &[u8; 16],
+    challenge_id: &[u8; 32],
+    difficulty: u32,
+    expires_at: u64,
+) -> PersistResult {
+    sqlx::query(
+        "INSERT INTO challenges (challenge_id, alias_id, difficulty, expires_at) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (challenge_id) DO NOTHING",
+    )
+    .bind(challenge_id.as_slice())
+    .bind(alias_id.as_slice())
+    .bind(difficulty as i32)
+    .bind(expires_at as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn persist_blob(pool: &sqlx::PgPool, blob_id: &[u8; 32], blob: &StoredBlob) -> PersistResult {
+    sqlx::query(
+        "INSERT INTO blobs (blob_id, ciphertext, uploader, alias_id, expires_at) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (blob_id) DO NOTHING",
+    )
+    .bind(blob_id.as_slice())
+    .bind(blob.ciphertext.clone())
+    .bind(blob.uploader.as_slice())
+    .bind(blob.alias_id.map(|a| a.to_vec()))
+    .bind(blob.expires_at as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_message(
+    pool: &sqlx::PgPool,
+    message: &StoredMessage,
+    alias_id: &[u8; 16],
+    message_id: &[u8; 16],
+    consumed_challenge: Option<[u8; 32]>,
+    usage_update: Option<([u8; 32], u64, u64)>,
+    blob_ids: &[[u8; 32]],
+) -> PersistResult {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO messages (alias_id, seq, message_id, envelope, sha256, space, kind, grant_id, accepted_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (alias_id, message_id) DO NOTHING",
+    )
+    .bind(alias_id.as_slice())
+    .bind(message.seq as i64)
+    .bind(message_id.as_slice())
+    .bind(message.envelope_bytes.clone())
+    .bind(message.sha256.as_slice())
+    .bind(&message.space)
+    .bind(&message.kind)
+    .bind(message.grant_id.map(|g| g.to_vec()))
+    .bind(message.accepted_at as i64)
+    .execute(&mut *tx)
+    .await?;
+    if let Some((grant_id, period_start, count)) = usage_update {
+        sqlx::query(
+            "INSERT INTO usage (grant_id, period_start, count) VALUES ($1, $2, $3) \
+             ON CONFLICT (grant_id, period_start) DO UPDATE SET count = EXCLUDED.count",
+        )
+        .bind(grant_id.as_slice())
+        .bind(period_start as i64)
+        .bind(count as i64)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(challenge_id) = consumed_challenge {
+        sqlx::query("UPDATE challenges SET used = true WHERE challenge_id = $1")
+            .bind(challenge_id.as_slice())
+            .execute(&mut *tx)
+            .await?;
+    }
+    for blob_id in blob_ids {
+        sqlx::query("UPDATE blobs SET alias_id = $2 WHERE blob_id = $1")
+            .bind(blob_id.as_slice())
+            .bind(alias_id.as_slice())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+fn internal_error() -> Response {
+    error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
 }
 
 fn error(status: StatusCode, code: &str) -> Response {
@@ -277,6 +678,13 @@ async fn register_alias(
         return error(StatusCode::CONFLICT, "conflict");
     }
     let alias_id = policy.alias_id;
+    if let Some(pool) = state.pool.clone()
+        && persist_alias(&pool, &alias_id, &policy, &body)
+            .await
+            .is_err()
+    {
+        return internal_error();
+    }
     aliases.insert(
         alias_id,
         StoredAlias {
@@ -346,6 +754,13 @@ async fn publish_policy(
     if policy.policy_serial <= stored.policy.policy_serial {
         return error(StatusCode::CONFLICT, "conflict");
     }
+    if let Some(pool) = state.pool.clone()
+        && persist_alias(&pool, &alias_id, &policy, &body)
+            .await
+            .is_err()
+    {
+        return internal_error();
+    }
     let serial = policy.policy_serial;
     stored.policy = policy;
     stored.doc = body.to_vec();
@@ -399,6 +814,11 @@ async fn register_grant(
         return error(StatusCode::CONFLICT, "conflict");
     }
     let grant_id = grant.grant_id;
+    if let Some(pool) = state.pool.clone()
+        && persist_grant(&pool, &alias_id, &grant).await.is_err()
+    {
+        return internal_error();
+    }
     stored.grants.insert(grant_id, grant);
     (
         StatusCode::CREATED,
@@ -432,6 +852,11 @@ async fn register_revocation(
     };
     if revocation.alias_id != alias_id || revocation.verify(&stored.policy.sign_pub).is_err() {
         return error(StatusCode::FORBIDDEN, "grant_invalid");
+    }
+    if let Some(pool) = state.pool.clone()
+        && persist_revocation(&pool, &revocation).await.is_err()
+    {
+        return internal_error();
     }
     let existed = !stored.revocations.insert(revocation.grant_id);
     let status = if existed {
@@ -541,6 +966,13 @@ async fn create_challenge(State(state): State<AppState>, Path(id): Path<String>)
     let Some(stored) = aliases.get_mut(&alias_id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
+    if let Some(pool) = state.pool.clone()
+        && persist_challenge(&pool, &alias_id, &challenge_id, difficulty, expires_at)
+            .await
+            .is_err()
+    {
+        return internal_error();
+    }
     stored.challenges.insert(
         challenge_id,
         Challenge {
@@ -654,6 +1086,28 @@ async fn submit_message(
         if existing.sha256 != envelope_sha {
             return error(StatusCode::CONFLICT, "conflict");
         }
+        if let Some(pool) = state.pool.clone() {
+            // Re-assert the row in case the first attempt failed to persist.
+            match Envelope::from_bytes(&existing.envelope_bytes) {
+                Ok(existing_env) => {
+                    if persist_message(
+                        &pool,
+                        existing,
+                        &header.alias_id,
+                        &header.message_id,
+                        None,
+                        None,
+                        &existing_env.clear_header.blobs,
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return internal_error();
+                    }
+                }
+                Err(_) => return internal_error(),
+            }
+        }
         return (
             StatusCode::ACCEPTED,
             Json(json!({
@@ -681,6 +1135,8 @@ async fn submit_message(
         }
     }
 
+    let mut usage_update: Option<([u8; 32], u64, u64)> = None;
+    let mut consumed_challenge: Option<[u8; 32]> = None;
     let space: String = match header.kind {
         MessageKind::Message => {
             let Some(grant_id) = header.grant_id else {
@@ -773,6 +1229,7 @@ async fn submit_message(
                 .usage_periods
                 .entry((grant_id, period_start))
                 .or_insert(0) += 1;
+            usage_update = Some((grant_id, period_start, count + 1));
             timestamps.push(now);
             assigned
         }
@@ -812,6 +1269,7 @@ async fn submit_message(
             if let Some(ch) = stored.challenges.get_mut(&admission.challenge_id) {
                 ch.used = true;
             }
+            consumed_challenge = Some(admission.challenge_id);
             "Quarantine".to_owned()
         }
     };
@@ -833,12 +1291,32 @@ async fn submit_message(
         envelope_bytes,
         sha256: envelope_sha,
         space: space.clone(),
-        kind: header.kind.as_str(),
+        kind: header.kind.as_str().to_owned(),
+        grant_id: header.grant_id,
+        accepted_at: now,
     });
     let index = stored.messages.len() - 1;
     stored
         .message_index
         .insert((header.alias_id, header.message_id), index);
+
+    if let Some(pool) = state.pool.clone() {
+        let message = &stored.messages[index];
+        if persist_message(
+            &pool,
+            message,
+            &header.alias_id,
+            &header.message_id,
+            consumed_challenge,
+            usage_update,
+            &header.blobs,
+        )
+        .await
+        .is_err()
+        {
+            return internal_error();
+        }
+    }
 
     (
         StatusCode::ACCEPTED,
@@ -1026,14 +1504,18 @@ async fn upload_blob(
         return error(StatusCode::CONFLICT, "conflict");
     }
     let size = body.len();
-    blobs.insert(
-        blob_id,
-        StoredBlob {
-            ciphertext: body.to_vec(),
-            uploader: auth.pubkey,
-            alias_id: None,
-        },
-    );
+    let blob = StoredBlob {
+        ciphertext: body.to_vec(),
+        uploader: auth.pubkey,
+        alias_id: None,
+        expires_at: auth::now_unix() + 86_400,
+    };
+    if let Some(pool) = state.pool.clone()
+        && persist_blob(&pool, &blob_id, &blob).await.is_err()
+    {
+        return internal_error();
+    }
+    blobs.insert(blob_id, blob);
     (
         StatusCode::CREATED,
         Json(json!({
