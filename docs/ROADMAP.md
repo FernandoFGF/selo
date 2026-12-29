@@ -133,10 +133,11 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
       (S24: ventanas deslizantes en memoria, cuerpo 1 MiB, timeout HTTP 30 s).
 - [x] Logs estructurados sin contenido ni asunto; `/healthz`; métricas (S24: tracing JSON
       y `/metrics` con contadores agregados en formato Prometheus).
-- [ ] Configuración TOML + entorno; imagen Docker; `docker compose` de demo.
-- [ ] Tests de integración con Postgres real: flujo feliz, permiso caducado/revocado, cuota
+- [x] Configuración TOML + entorno; imagen Docker; `docker compose` de demo (S25;
+      guía en [`SELF_HOSTING.md`](./SELF_HOSTING.md)).
+- [x] Tests de integración con Postgres real: flujo feliz, permiso caducado/revocado, cuota
       agotada, categoría incorrecta, replay, PoW inválido/caducado, cuerpo enorme, firma
-      inválida.
+      inválida (S20–S25; caducidad de reto implementada vía `expires_at`).
 - [x] Trait `AdmissionProvider` con implementaciones `grants` y `contact_requests` (sin
       extensiones de pago) (S23; registro/configuración de proveedores externos pendiente).
 

@@ -71,6 +71,13 @@ enum IdentityCmd {
         #[arg(long = "in")]
         input: PathBuf,
     },
+    /// Print the device seeds from an identity file (local demo/dev use only:
+    /// whoever holds the passphrase already owns these keys).
+    ShowDevices {
+        /// Input backup file path.
+        #[arg(long = "in")]
+        input: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -87,6 +94,12 @@ enum AliasCmd {
         #[arg(long, default_value = "relay.example")]
         domain: String,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum GranteeKindArg {
+    Key,
+    Domain,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -119,7 +132,10 @@ enum GrantCmd {
         /// Relay domain.
         #[arg(long, default_value = "relay.example")]
         domain: String,
-        /// Grantee domain (its key is attested via `_selo.<domain>` in production).
+        /// Grantee kind: `key` (individual) or `domain` (DNS-attested brand).
+        #[arg(long, value_enum, default_value_t = GranteeKindArg::Domain)]
+        grantee_kind: GranteeKindArg,
+        /// Grantee domain (for `domain` kind; attested via `_selo.<domain>`).
         #[arg(long)]
         grantee_domain: String,
         /// Grantee Ed25519 public key (hex, 32 bytes).
@@ -171,7 +187,10 @@ struct SealArgs {
     /// Grant id the envelope is delivered under (hex, 32 bytes).
     #[arg(long)]
     grant_id: String,
-    /// Sender domain claim.
+    /// Sender kind: `key` (individual) or `domain` (brand claim).
+    #[arg(long, value_enum, default_value_t = GranteeKindArg::Domain)]
+    sender_kind: GranteeKindArg,
+    /// Sender domain claim (for `domain` senders).
     #[arg(long, default_value = "shop.example")]
     sender_domain: String,
     /// Relay domain.
@@ -349,6 +368,19 @@ fn run() -> CliResult<()> {
                     })
                 );
             }
+            IdentityCmd::ShowDevices { input } => {
+                let identity = load_identity(&input)?;
+                println!(
+                    "{}",
+                    json!({
+                        "device_id": hex_encode(&identity.device_id),
+                        "device_sign_seed": hex_encode(&identity.device_sign_seed),
+                        "device_agree_seed": hex_encode(&identity.device_agree_seed),
+                        "device_sign_pub": hex_encode(&device_sign_pub(&identity)),
+                        "device_enc_pub": hex_encode(&agreement_public(&identity.device_agree_seed)),
+                    })
+                );
+            }
         },
         Cmd::Alias { cmd } => match cmd {
             AliasCmd::New {
@@ -382,6 +414,7 @@ fn run() -> CliResult<()> {
                 identity,
                 alias_id,
                 domain,
+                grantee_kind,
                 grantee_domain,
                 grantee_key,
                 category,
@@ -400,9 +433,14 @@ fn run() -> CliResult<()> {
                 let grant = Grant::signed(
                     alias_bytes,
                     domain,
-                    Grantee::Domain {
-                        domain: grantee_domain,
-                        key: hex_fixed(&grantee_key, "grantee_key")?,
+                    match grantee_kind {
+                        GranteeKindArg::Key => Grantee::Key {
+                            pubkey: hex_fixed(&grantee_key, "grantee_key")?,
+                        },
+                        GranteeKindArg::Domain => Grantee::Domain {
+                            domain: grantee_domain,
+                            key: hex_fixed(&grantee_key, "grantee_key")?,
+                        },
                     },
                     category.into(),
                     GrantConstraints {
@@ -456,6 +494,7 @@ fn run() -> CliResult<()> {
                     to_enc_pub,
                     alias_id,
                     grant_id,
+                    sender_kind,
                     sender_domain,
                     domain,
                     subject,
@@ -466,10 +505,16 @@ fn run() -> CliResult<()> {
                 } = *args;
                 let sender = load_identity(&from)?;
                 let mut payload = Payload {
-                    sender: Sender::Domain {
-                        domain: sender_domain,
-                        key: device_sign_pub(&sender),
-                        display: None,
+                    sender: match sender_kind {
+                        GranteeKindArg::Key => Sender::Key {
+                            pubkey: device_sign_pub(&sender),
+                            display: None,
+                        },
+                        GranteeKindArg::Domain => Sender::Domain {
+                            domain: sender_domain,
+                            key: device_sign_pub(&sender),
+                            display: None,
+                        },
                     },
                     subject,
                     text,

@@ -16,7 +16,10 @@
 
 pub mod admission;
 pub mod auth;
+pub mod config;
 pub mod s3;
+
+pub use config::SelodConfig;
 
 pub use s3::S3Client;
 

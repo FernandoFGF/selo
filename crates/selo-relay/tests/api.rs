@@ -1218,3 +1218,339 @@ async fn rate_limit_on_challenges_and_metrics_endpoint() {
         "metrics: {text}"
     );
 }
+
+fn signed_policy_full(
+    alias_id: [u8; 16],
+    derived: &selo_core::DerivedAlias,
+    key: &ed25519_dalek::SigningKey,
+    serial: u64,
+    categories: Vec<Category>,
+) -> AliasPolicy {
+    AliasPolicy::signed(
+        key,
+        alias_id,
+        "relay.example".to_owned(),
+        "https://relay.example".to_owned(),
+        serial,
+        PolicyState::Active,
+        vec![PolicyDevice {
+            device_id: [1u8; 16],
+            sign_pub: derived.sign_pub,
+            enc_pub: derived.agree_pub,
+        }],
+        categories,
+        selo_core::Admission::GrantsOnly,
+        PolicyLimits {
+            max_message_bytes: 1_048_576,
+            max_attachment_bytes: 10_485_760,
+            contact_request_max_bytes: 16_384,
+        },
+        1_767_225_600,
+    )
+    .unwrap()
+}
+
+fn seal_submission(
+    alias_id: [u8; 16],
+    derived: &selo_core::DerivedAlias,
+    grant_id: [u8; 32],
+    sender_key: &ed25519_dalek::SigningKey,
+    message_id: [u8; 16],
+) -> Vec<u8> {
+    let mut header = selo_core::ClearHeader {
+        message_id,
+        alias_id,
+        domain: "relay.example".to_owned(),
+        created_at: now_unix(),
+        expires_at: None,
+        kind: selo_core::MessageKind::Message,
+        content_size: 0,
+        grant_id: Some(grant_id),
+        provenance: None,
+        admission: None,
+        blobs: vec![],
+    };
+    let payload = selo_core::Payload {
+        sender: selo_core::Sender::Key {
+            pubkey: sender_key.verifying_key().to_bytes(),
+            display: None,
+        },
+        subject: "scenario".to_owned(),
+        text: "hi".to_owned(),
+        html_sanitized: None,
+        attachments: vec![],
+        thread_id: None,
+        reply_to: None,
+        created_at: now_unix(),
+        legacy: None,
+    };
+    let mut envelope = seal_test_envelope(&mut header, &payload, [1u8; 16], derived.agree_pub);
+    envelope.sender_signature =
+        Some(selo_core::sign_sender(&header, &envelope.ciphertext, sender_key).unwrap());
+    submission_bytes(&envelope, None)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expired_and_revoked_grants_are_rejected_on_delivery() {
+    let (alias_id, derived, key) = fixture();
+    let app = router(AppState::new("relay.example"));
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&[21u8; 32]);
+    let sender_pub = sender_key.verifying_key().to_bytes();
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        signed_policy(alias_id, &derived, &key, 1)
+            .to_bytes()
+            .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let make_grant = |not_before: u64, not_after: u64, max_messages: u64| {
+        Grant::signed(
+            alias_id,
+            "relay.example".to_owned(),
+            Grantee::Key { pubkey: sender_pub },
+            Category::Documents,
+            GrantConstraints {
+                max_messages,
+                period_days: 30,
+                rate_per_day: 10,
+                max_message_bytes: None,
+                delegation: None,
+            },
+            not_before,
+            not_after,
+            "https://relay.example".to_owned(),
+            None,
+            &key,
+        )
+        .unwrap()
+    };
+
+    // Expired (not yet valid beyond the 300 s skew) grant.
+    let now = now_unix();
+    let expired = make_grant(now + 100_000, now + 200_000, 10);
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        expired.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        seal_submission(
+            alias_id,
+            &derived,
+            expired.grant_id,
+            &sender_key,
+            [91u8; 16],
+        ),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body).contains("grant_expired"));
+
+    // Valid grant: first delivery works, then revocation blocks the next.
+    let grant = make_grant(now - 1000, now + 100_000, 10);
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        grant.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        seal_submission(alias_id, &derived, grant.grant_id, &sender_key, [92u8; 16]),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let revocation = Revocation::signed(&key, alias_id, grant.grant_id, now_unix(), None).unwrap();
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/revocations"),
+        revocation.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        seal_submission(alias_id, &derived, grant.grant_id, &sender_key, [93u8; 16]),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body).contains("grant_revoked"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn category_removed_invalid_signature_replay_and_oversized() {
+    let (alias_id, derived, key) = fixture();
+    let app = router(AppState::new("relay.example"));
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+    let sender_key = ed25519_dalek::SigningKey::from_bytes(&[22u8; 32]);
+    let sender_pub = sender_key.verifying_key().to_bytes();
+
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        signed_policy_full(
+            alias_id,
+            &derived,
+            &key,
+            1,
+            vec![Category::Documents, Category::Personal],
+        )
+        .to_bytes()
+        .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let now = now_unix();
+    let grant = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Key { pubkey: sender_pub },
+        Category::Documents,
+        GrantConstraints {
+            max_messages: 10,
+            period_days: 30,
+            rate_per_day: 10,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        now - 1000,
+        now + 100_000,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/grants"),
+        grant.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Owner removes Documents from the policy; the grant stops applying.
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/policy"),
+        signed_policy_full(alias_id, &derived, &key, 2, vec![Category::Personal])
+            .to_bytes()
+            .unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let submission = seal_submission(alias_id, &derived, grant.grant_id, &sender_key, [95u8; 16]);
+    let (status, body) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/messages",
+        submission.clone(),
+        &sender_key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body).contains("category_not_allowed"));
+
+    // Tampered RFC 9421 signature -> 401.
+    let mut headers = sign_headers("POST", "/v1/messages", &submission, &sender_key);
+    for (name, value) in headers.iter_mut() {
+        if name == "signature" {
+            let pos = value.find(':').unwrap() + 1;
+            let replacement = if value.as_bytes()[pos] == b'A' {
+                'B'
+            } else {
+                'A'
+            };
+            value.replace_range(pos..pos + 1, &replacement.to_string());
+        }
+    }
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/cbor");
+    for (name, value) in &headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    let req = builder.body(Body::from(submission.clone())).unwrap();
+    let response = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // Replaying the identical signed grant registration reuses the nonce -> 401.
+    let grant2 = Grant::signed(
+        alias_id,
+        "relay.example".to_owned(),
+        Grantee::Key { pubkey: sender_pub },
+        Category::Personal,
+        GrantConstraints {
+            max_messages: 5,
+            period_days: 30,
+            rate_per_day: 5,
+            max_message_bytes: None,
+            delegation: None,
+        },
+        now - 1000,
+        now + 100_000,
+        "https://relay.example".to_owned(),
+        None,
+        &key,
+    )
+    .unwrap();
+    let grant2_bytes = grant2.to_bytes().unwrap();
+    let grants_uri = format!("/v1/aliases/{alias_text}/grants");
+    let replay_headers = sign_headers("POST", &grants_uri, &grant2_bytes, &key);
+    for attempt in 0..2 {
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(&grants_uri)
+            .header("content-type", "application/cbor");
+        for (name, value) in &replay_headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        let req = builder.body(Body::from(grant2_bytes.clone())).unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        if attempt == 0 {
+            assert_eq!(response.status(), StatusCode::CREATED);
+        } else {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    // Body over the 1 MiB limit is rejected before the handler.
+    let (status, _) = request(app.clone(), "POST", "/v1/messages", vec![0u8; 1_100_000]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}

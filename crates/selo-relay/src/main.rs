@@ -1,54 +1,68 @@
 //! `selod` binary entry point: binds the relay HTTP server.
 //!
-//! Configuration via environment: `SELO_DOMAIN` (default `relay.example`),
-//! `SELO_BIND` (default `127.0.0.1:8080`). TOML config arrives with the
-//! persistence slice; see `infra/docker-compose.yml` for Postgres/MinIO.
+//! Configuration: TOML file at `SELO_CONFIG` (see `config.rs` and
+//! `docs/SELF_HOSTING.md`), with per-field environment overrides
+//! (`SELO_DOMAIN`, `SELO_BIND`, `SELO_DATABASE_URL`, `SELO_S3_*`,
+//! `SELO_TTL_SECS`, `SELO_LOG`). Without a database URL the relay runs
+//! in-memory (development/tests only).
 
-use selo_relay::{AppState, S3Client, router};
+use selo_relay::{AppState, S3Client, SelodConfig, router};
 
 #[tokio::main]
 async fn main() {
-    let filter = std::env::var("SELO_LOG")
-        .ok()
+    let config = match SelodConfig::load() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("warning: failed to load config ({err}); using defaults");
+            SelodConfig::default()
+        }
+    };
+    let filter = config
+        .log
+        .as_deref()
         .and_then(|v| tracing_subscriber::EnvFilter::try_new(v).ok())
         .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .json()
         .init();
-    let domain = std::env::var("SELO_DOMAIN").unwrap_or_else(|_| "relay.example".to_owned());
-    let bind = std::env::var("SELO_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
-    let mut state = match std::env::var("SELO_DATABASE_URL") {
-        Ok(url) => {
+
+    let domain = config.domain_or_default();
+    let bind = config.bind_or_default();
+
+    let mut state = match &config.database_url {
+        Some(url) => {
             eprintln!("selod using Postgres persistence");
-            AppState::with_database_url(domain.clone(), &url)
+            AppState::with_database_url(domain.clone(), url)
                 .await
                 .expect("connect to Postgres and migrate")
         }
-        Err(_) => {
-            eprintln!("selod using in-memory state (SELO_DATABASE_URL unset)");
+        None => {
+            eprintln!("selod using in-memory state (no database_url configured)");
             AppState::new(domain.clone())
         }
     };
-    if let Ok(endpoint) = std::env::var("SELO_S3_ENDPOINT") {
-        let bucket = std::env::var("SELO_S3_BUCKET").unwrap_or_else(|_| "selo-blobs".to_owned());
-        let access_key =
-            std::env::var("SELO_S3_ACCESS_KEY").unwrap_or_else(|_| "minioadmin".to_owned());
-        let secret_key =
-            std::env::var("SELO_S3_SECRET_KEY").unwrap_or_else(|_| "minioadmin".to_owned());
-        let region = std::env::var("SELO_S3_REGION").unwrap_or_else(|_| "us-east-1".to_owned());
+    if let Some(ttl) = config.ttl_secs {
+        state.set_ttl_secs(ttl);
+    }
+    if let Some(s3) = &config.s3
+        && let Some(endpoint) = &s3.endpoint
+    {
         state
             .enable_s3(S3Client::new(
-                endpoint, bucket, access_key, secret_key, region,
+                endpoint.clone(),
+                s3.bucket.clone().unwrap_or_else(|| "selo-blobs".to_owned()),
+                s3.access_key
+                    .clone()
+                    .unwrap_or_else(|| "minioadmin".to_owned()),
+                s3.secret_key
+                    .clone()
+                    .unwrap_or_else(|| "minioadmin".to_owned()),
+                s3.region.clone().unwrap_or_else(|| "us-east-1".to_owned()),
             ))
             .await
             .expect("connect to S3 and ensure bucket");
         eprintln!("selod using S3 blob storage");
-    }
-    if let Ok(ttl) = std::env::var("SELO_TTL_SECS")
-        && let Ok(secs) = ttl.parse::<u64>()
-    {
-        state.set_ttl_secs(secs);
     }
     let janitor_state = state.clone();
     tokio::spawn(async move {

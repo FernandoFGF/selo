@@ -31,10 +31,31 @@ services:
     volumes:
       - s3data:/data
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000"]
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/health"]
       interval: 5s
       timeout: 3s
       retries: 12
+
+  selod:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.selod
+    environment:
+      SELO_DOMAIN: relay.example
+      SELO_BIND: 0.0.0.0:8080
+      SELO_DATABASE_URL: postgres://selo:selo-dev-only@postgres:5432/selo
+      SELO_S3_ENDPOINT: http://s3:9000
+      SELO_S3_BUCKET: selo-blobs
+      SELO_S3_ACCESS_KEY: minioadmin
+      SELO_S3_SECRET_KEY: minioadmin
+      SELO_S3_REGION: us-east-1
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
 
 volumes:
   pgdata:

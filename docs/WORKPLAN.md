@@ -354,6 +354,22 @@ El núcleo criptográfico no se toca durante el spike.
     sin filtrar contenido. ✅ Siguiente: config TOML + imagen Docker de `selod`,
     servicio en el compose y guía de auto-hospedaje (cierre de Fase 3).
 
+- [x] **S25 — Fase 3 (cierre): config, imagen Docker, tests y demo.** (2026-12-29)
+  - [x] Configuración TOML de `selod` (`SELO_CONFIG`) con overrides por entorno campo
+    a campo (dominio, bind, BD, S3, TTL, log); sin BD sigue en memoria para tests.
+  - [x] Imagen Docker multi-stage (`infra/Dockerfile.selod`) construida y servicio
+    `selod` en el compose (espera a Postgres/S3 sanos); stack completo verificado:
+    `selod` de Docker responde en `:8080` con persistencia y S3 activos.
+  - [x] Tests de escenarios restantes: permiso caducado y revocado al entregar,
+    categoría retirada por nueva política, firma inválida, replay de nonce y
+    cuerpo >1 MiB.
+  - [x] Demo visible `scripts/demo-relay.py` ejecutada contra el `selod` de Docker:
+    dos identidades CLI, permiso, sobre HPKE con blob en S3 entregado y abierto por
+    el destinatario (firma y hash verificados) y revocación que bloquea el siguiente
+    envío. Guía en [`SELF_HOSTING.md`](./SELF_HOSTING.md).
+  - *Hecho cuando:* Fase 3 operativa de punta a punta y reproducible por el usuario. ✅
+    Siguiente: Fase 4 (integrar la app con `selo-client`/IPC real, sync contra `selod`).
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -399,4 +415,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S21 | Fase 3 rodaja 3: Docker verificado (OrbStack), compose levantado (Postgres + RustFS S3; MinIO retirado upstream en 2026) y persistencia Postgres (sqlx, migraciones, hidratación + write-through); siguiente: blobs a S3, retención/janitor, SSE, DNS `_selo` | `7ac84dc` |
 | 2026-12-29 | S22 | Fase 3 rodaja 4: blobs a S3 (cliente SigV4 propio contra RustFS real) + janitor de retención (entregados/caducados, huérfanos, retos); siguiente: SSE en streaming, DNS `_selo`, `AdmissionProvider` | `9ab8543` |
 | 2026-12-29 | S23 | Fase 3 rodaja 5: trait `AdmissionProvider` (grants/contact_requests), atestación DNS `_selo` con hickory y SSE en streaming (`?stream=1`); siguiente: rate limiting, config/imagen Docker, logs/métricas | `e89fb4f` |
-| 2026-12-29 | S24 | Fase 3 rodaja 6: rate limiting por IP/clave/alias, timeouts, logs JSON sin contenido y `/metrics` con contadores agregados; siguiente: config TOML + imagen Docker `selod` y guía de auto-hospedaje | — |
+| 2026-12-29 | S24 | Fase 3 rodaja 6: rate limiting por IP/clave/alias, timeouts, logs JSON sin contenido y `/metrics` con contadores agregados; siguiente: config TOML + imagen Docker `selod` y guía de auto-hospedaje | `24ddf5a` |
+| 2026-12-29 | S25 | Fase 3 cierre: config TOML de `selod`, imagen Docker + servicio en compose, tests de escenarios (caducado/revocado/categoría/firma/replay/oversize) y demo extremo a extremo contra el `selod` de Docker; siguiente: Fase 4 (app integrada) | — |
