@@ -261,3 +261,97 @@ button.link {
   background: #1b2836;
   border-color: #33465c;
 }
+
+/* Access gate (create account / recovery words) */
+.gate-wrap {
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.gate-card {
+  width: 100%;
+  max-width: 520px;
+  background: #fff;
+  border: 1px solid #d5dde3;
+  border-radius: 16px;
+  padding: 28px;
+  line-height: 1.5;
+  box-shadow: 0 12px 32px rgba(15, 43, 61, 0.12);
+}
+
+.app.dark .gate-card {
+  background: #1b2836;
+  border-color: #33465c;
+}
+
+.gate-card h1 {
+  margin: 0 0 4px;
+  font-size: 30px;
+  letter-spacing: 0.06em;
+}
+
+.gate-card h2 {
+  margin: 22px 0 6px;
+  font-size: 18px;
+}
+
+/* User chip + dropdown (top-right corner) */
+.topbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+
+.user-menu-wrap {
+  position: relative;
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 6px 14px 6px 6px;
+}
+
+.avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #2e6b8f;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.user-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 360px;
+  max-width: 92vw;
+  background: #fff;
+  border: 1px solid #d5dde3;
+  border-radius: 12px;
+  padding: 14px 16px;
+  line-height: 1.5;
+  z-index: 20;
+  box-shadow: 0 12px 32px rgba(15, 43, 61, 0.16);
+}
+
+.app.dark .user-menu {
+  background: #1b2836;
+  border-color: #33465c;
+}
+
+.user-menu p {
+  margin: 8px 0;
+}
+
+.user-menu code {
+  word-break: break-all;
+}

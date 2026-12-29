@@ -237,7 +237,7 @@ fn alias_create(
     let domain = domain.unwrap_or_else(|| "relay.example".to_owned());
     let mut session = state.0.lock().unwrap();
     let identity = active_identity(&session)
-        .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?;
+        .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?;
     let alias_id = selo_client::random_alias_id();
     let derived = identity
         .derive_alias(&alias_id)
@@ -280,7 +280,7 @@ fn grant_issue(
 ) -> Result<GrantInfo, String> {
     let session = state.0.lock().unwrap();
     let identity = active_identity(&session)
-        .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?;
+        .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?;
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
     let category = Category::from_wire_str(&category).map_err(|e| e.to_string())?;
     let pubkey: [u8; 32] = (0..32)
@@ -380,7 +380,7 @@ async fn relay_register_alias(
     let identity = {
         let session = state.0.lock().unwrap();
         cloned_active_identity(&session)
-            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+            .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?
     };
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
     let derived = identity
@@ -429,7 +429,7 @@ async fn relay_send(
     let identity = {
         let session = state.0.lock().unwrap();
         cloned_active_identity(&session)
-            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+            .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?
     };
     let mut header = selo_core::ClearHeader {
         message_id: {
@@ -496,7 +496,7 @@ async fn relay_fetch_inbox(
     let identity = {
         let session = state.0.lock().unwrap();
         cloned_active_identity(&session)
-            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+            .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?
     };
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
     let derived = identity
@@ -620,7 +620,7 @@ async fn relay_revoke_grant(
     let identity = {
         let session = state.0.lock().unwrap();
         cloned_active_identity(&session)
-            .ok_or_else(|| "create or unlock an identity first (Onboarding)".to_owned())?
+            .ok_or_else(|| "create or unlock your account first (access screen)".to_owned())?
     };
     let alias_bytes = decode_alias_id(&alias_id).map_err(|e| e.to_string())?;
     let grant_bytes = hex_fixed32(&grant_id)?;

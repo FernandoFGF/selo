@@ -25,7 +25,6 @@ type View =
   | "aliases"
   | "grants"
   | "quarantine"
-  | "onboarding"
   | "settings";
 
 const NAV: { key: View; label: string }[] = [
@@ -34,7 +33,6 @@ const NAV: { key: View; label: string }[] = [
   { key: "aliases", label: "Aliases" },
   { key: "grants", label: "Permissions" },
   { key: "quarantine", label: "Quarantine" },
-  { key: "onboarding", label: "Onboarding" },
   { key: "settings", label: "Settings" },
 ];
 
@@ -61,6 +59,8 @@ function App() {
   );
 
   const [identityInfo, setIdentityInfo] = useState<IdentityInfo | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [recoveryText, setRecoveryText] = useState("");
   const [realAliases, setRealAliases] = useState<AliasInfo[]>([]);
   const [realGrants, setRealGrants] = useState<GrantInfo[]>([]);
@@ -112,15 +112,16 @@ function App() {
           const message = String(e);
           if (!message.includes("no identity stored in the system keystore yet")) {
             setBackendError(
-              `Saved account could not be unlocked automatically: ${message} (see Onboarding to restore or forget this device's session)`,
+              `Saved account could not be unlocked automatically: ${message}`,
             );
           }
-          /* no keystore identity yet: onboarding panel will say so */
+          /* no saved account yet: the access screen offers create/restore */
         }
       })
       .catch(() => {
         /* browser-only dev: backend unavailable */
-      });
+      })
+      .finally(() => setAuthResolved(true));
   }, []);
 
   async function handleIdentityCreateKeystore() {
@@ -151,6 +152,8 @@ function App() {
     try {
       await identityForget();
       setIdentityInfo(null);
+      setUserMenuOpen(false);
+      setView("inbox");
       setRealAliases([]);
       setRealGrants([]);
       setSelected(null);
@@ -273,6 +276,98 @@ function App() {
 
   const quarantineMessages = realInbox.filter((m) => m.space === "Quarantine");
 
+  // Access gate: on launch we first look for a saved session in the OS
+  // keystore. Saved account -> straight into the app. No saved account (or
+  // after closing the session) -> create a new account or enter the 24
+  // recovery words, like a typical sign-in screen.
+  if (!authResolved) {
+    return (
+      <div className={dark ? "app dark gate-wrap" : "app gate-wrap"}>
+        <div className="gate-card">
+          <h1>SELO</h1>
+          <p>Opening your saved session…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (identityInfo?.mnemonic) {
+    return (
+      <div className={dark ? "app dark gate-wrap" : "app gate-wrap"}>
+        <div className="gate-card">
+          <h1>SELO</h1>
+          <h2>Save your recovery words — shown only this once</h2>
+          <p>
+            Write down these 24 words and keep them somewhere safe and
+            offline. When you confirm, they are erased from this screen and
+            never shown again on this device. You’ll only need them if you
+            close this session, lose this device, or want to open your
+            account elsewhere.
+          </p>
+          <pre className="body">{identityInfo.mnemonic}</pre>
+          {backendError && <p className="notice">{backendError}</p>}
+          <button type="button" onClick={handleWordsSaved}>
+            I’ve saved them — hide them forever and enter
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!identityInfo) {
+    return (
+      <div className={dark ? "app dark gate-wrap" : "app gate-wrap"}>
+        <div className="gate-card">
+          <h1>SELO</h1>
+          <p className="preview">
+            Private email with your own keys. Create an account on this
+            device, or enter with your 24 recovery words.
+          </p>
+          {notice && (
+            <p className="notice" role="status">
+              {notice}
+            </p>
+          )}
+          {backendError && <p className="notice">{backendError}</p>}
+          <h2>Create a new account</h2>
+          <p>
+            Creates your identity here and saves it on this device. Until
+            you close the session, SELO will open straight into this
+            account — no password or words to type.
+          </p>
+          <div className="form">
+            <button type="button" onClick={() => void handleIdentityCreateKeystore()}>
+              Create account
+            </button>
+            <button type="button" onClick={() => void handleIdentityUnlockKeystore()}>
+              Unlock saved account
+            </button>
+          </div>
+          <h2>Enter with your 24 recovery words</h2>
+          <p>
+            Only for a new device or after losing your session: paste the
+            words you saved when you created the account. They are cleared
+            from this screen as soon as they’re accepted.
+          </p>
+          <div className="form">
+            <textarea
+              rows={3}
+              value={recoveryText}
+              onChange={(e) => setRecoveryText(e.currentTarget.value)}
+              placeholder="word1 word2 … word24"
+            />
+            <button type="button" onClick={() => void handleRestoreMnemonic()}>
+              Restore &amp; enter
+            </button>
+          </div>
+          <button type="button" className="link" onClick={() => void handleSignOut()}>
+            Forget the saved session on this device
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={dark ? "app dark" : "app"}>
       <aside className="sidebar">
@@ -297,6 +392,46 @@ function App() {
       </aside>
 
       <main className="main">
+        <div className="topbar">
+          <div className="user-menu-wrap">
+            <button
+              type="button"
+              className="user-chip"
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              onClick={() => setUserMenuOpen((open) => !open)}
+            >
+              <span className="avatar" aria-hidden="true">
+                {identityInfo.identity_id.slice(0, 2).toUpperCase()}
+              </span>
+              <span>Account {identityInfo.identity_id.slice(0, 8)}…</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+            {userMenuOpen && (
+              <div className="user-menu" role="menu">
+                <p>
+                  <strong>Saved on this device</strong>
+                </p>
+                <p>
+                  identity_id <code>{identityInfo.identity_id}</code>
+                  <br />
+                  device <code>{identityInfo.device_id}</code>
+                  <br />
+                  device_sign_pub <code>{identityInfo.device_sign_pub}</code>
+                  <br />
+                  device_enc_pub <code>{identityInfo.device_enc_pub}</code>
+                </p>
+                <p className="preview">
+                  This session stays open until you close it. Recovery words
+                  are only needed to open this account on another device.
+                </p>
+                <button type="button" onClick={() => void handleSignOut()}>
+                  Close session
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
         {notice && (
           <p className="notice" role="status">
             {notice}
@@ -324,10 +459,10 @@ function App() {
               </div>
               {realInbox.length === 0 ? (
                 <p>
-                  No real messages fetched yet. Order: create identity
-                  (Onboarding) → create alias (Aliases) → register it on the
-                  relay → issue a permission to the sender → Compose (send) →
-                  Fetch &amp; open here.
+                  No real messages fetched yet. Order: create your account
+                  (access screen) → create alias (Aliases) → register it on
+                  the relay → issue a permission to the sender → Compose
+                  (send) → Fetch &amp; open here.
                 </p>
               ) : (
                 <ul className="list">
@@ -375,8 +510,8 @@ function App() {
               <p>
                 Relay: <code>{relayUrl}</code>. Seal + submit runs in Rust
                 (`selo-client` sync). For a self-test use your own device id /
-                enc pub from Onboarding as the recipient, and a grant you
-                issued to your own sign pub.
+                enc pub from your account menu (top-right) as the recipient,
+                and a grant you issued to your own sign pub.
               </p>
               <div className="form">
                 <label>
@@ -447,7 +582,7 @@ function App() {
                   </button>
                 </div>
               ) : (
-                <p>Create or unlock an identity in Onboarding first.</p>
+                <p>Create or restore your account first (access screen).</p>
               )}
               {realAliases.length === 0 ? (
                 <p>No aliases yet in this session.</p>
@@ -595,99 +730,6 @@ function App() {
               Accept/block actions for quarantined messages arrive with the
               classification slice; for now they are read-only here.
             </p>
-          </section>
-        )}
-
-        {view === "onboarding" && (
-          <section>
-            <h2>Onboarding — your account on this device</h2>
-            {!identityInfo && (
-              <div className="card">
-                <h3>Create your account</h3>
-                <p>
-                  SELO creates your identity here and saves it in your system
-                  keychain. Next time you open the app, your account is there
-                  again — no passwords or words to type day to day.
-                </p>
-                <div className="form">
-                  <button type="button" onClick={() => void handleIdentityCreateKeystore()}>
-                    Create account
-                  </button>
-                  <button type="button" onClick={() => void handleIdentityUnlockKeystore()}>
-                    Unlock saved account
-                  </button>
-                </div>
-                <p className="preview">
-                  Creating an account when one is already saved simply unlocks
-                  that saved account.
-                </p>
-                <button type="button" onClick={() => void handleSignOut()}>
-                  Close session on this device (forget saved account)
-                </button>
-              </div>
-            )}
-
-            {identityInfo?.mnemonic && (
-              <div className="card">
-                <h3>Save your recovery words — shown only this once</h3>
-                <p>
-                  Write down these 24 words and keep them somewhere safe and
-                  offline. When you confirm, they are erased from this screen
-                  and never shown again on this device. You will only need
-                  them if you lose this session/device or want to open your
-                  account on another device.
-                </p>
-                <pre className="body">{identityInfo.mnemonic}</pre>
-                <button type="button" onClick={handleWordsSaved}>
-                  I’ve saved them — hide them forever
-                </button>
-              </div>
-            )}
-
-            {identityInfo && (
-              <div className="card">
-                <h3>Your account is saved on this device</h3>
-                <p>
-                  identity_id <code>{identityInfo.identity_id}</code>
-                  <br />
-                  device <code>{identityInfo.device_id}</code>
-                  <br />
-                  device_sign_pub <code>{identityInfo.device_sign_pub}</code>
-                  <br />
-                  device_enc_pub <code>{identityInfo.device_enc_pub}</code>
-                </p>
-                {!identityInfo.mnemonic && (
-                  <p className="preview">
-                    Recovery words are only needed to restore this account
-                    after losing this session or on another device.
-                  </p>
-                )}
-                <button type="button" onClick={() => void handleSignOut()}>
-                  Close session on this device
-                </button>
-              </div>
-            )}
-
-            <div className="card">
-              <h3>Restore with your 24 words</h3>
-              <p>
-                Only for a lost session or a new device: paste your recovery
-                words to open this account here (with fresh device keys).
-                Only on a device you trust — the words are cleared from this
-                screen as soon as they are accepted.
-              </p>
-              <div className="form">
-                <textarea
-                  rows={3}
-                  value={recoveryText}
-                  onChange={(e) => setRecoveryText(e.currentTarget.value)}
-                  placeholder="word1 word2 … word24"
-                />
-                <button type="button" onClick={() => void handleRestoreMnemonic()}>
-                  Restore account from recovery words
-                </button>
-              </div>
-            </div>
           </section>
         )}
 

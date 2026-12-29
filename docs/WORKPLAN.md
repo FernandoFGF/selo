@@ -486,6 +486,23 @@ El núcleo criptográfico no se toca durante el spike.
   - *Hecho cuando:* crear cuenta una vez basta hasta cerrar sesión, como en
     cualquier app de correo. ✅ Siguiente: SSE en la app y bandeja persistente.
 
+- [x] **S33 — Fase 4 (rodaja 7): pantalla de acceso y usuario en la esquina.** (2026-12-29)
+  - [x] Eliminada la pestaña de Onboarding. Al abrir: breve «Opening your
+    saved session…»; si hay cuenta guardada en el keystore, entra directa a
+    la app; si no, **pantalla de acceso** a pantalla completa con dos caminos
+    típicos: **Create a new account** o **Enter with your 24 recovery words**.
+  - [x] Tras crear cuenta, pantalla única de palabras de recuperación (una
+    sola vez; al confirmar se borran y se entra en la app).
+  - [x] Usuario en la **esquina superior derecha**: chip con avatar que abre
+    un desplegable con la cuenta guardada (identity_id, dispositivo y claves
+    públicas) y **Close session**. Al cerrar sesión, la app vuelve a la
+    pantalla de acceso y el keystore queda vacío, así que no entra sola.
+  - [x] La pantalla de acceso conserva la salida de emergencia «Forget the
+    saved session on this device» para cuentas guardadas ilegibles.
+  - *Hecho cuando:* abrir SELO sin cuenta pide crearla o tus 24 palabras, con
+    cuenta guardada entra solo, y cerrar sesión devuelve a esa pantalla.
+    ✅ Siguiente: SSE en la app y bandeja persistente.
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -539,4 +556,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S29 | Fase 4 rodaja 3: keystore del SO (`keyring`) + almacén local SQLCipher (alias/grants/mensajes persistentes, auto-unlock en la app); siguiente: SSE en la app y bandeja real persistente | `3c6640d` |
 | 2026-12-29 | S30 | Fase 4 rodaja 4: app solo-real sin datos simulados, clasificación por espacios al abrir (grant→categoría, legacy/contact→Cuarentena) y revocación desde la app; incluye fixes de las pruebas manuales (camelCase IPC, auto-unlock, restauración por mnemónico, ajustes persistidos); siguiente: SSE en la app y bandeja persistente | `0aadafe` |
 | 2026-12-29 | S31 | Fase 4 rodaja 5: onboarding de cuenta simple (crear → guardada en keystore → reabrir sin escribir nada; palabras visibles una vez y borradas) + recuperación automática del almacén ilegible (archivado, provisiones serializadas); siguiente: SSE en la app y bandeja persistente | `1c0ab8e` |
-| 2026-12-29 | S32 | Fase 4 rodaja 6: sesión persistente real — identidad en keystore independiente de la clave del almacén (migración legado, error claro si es ilegible, restauración por frase como autoridad), «cerrar sesión en este dispositivo» y recarga de alias tras el auto-unlock; siguiente: SSE en la app y bandeja persistente | — |
+| 2026-12-29 | S32 | Fase 4 rodaja 6: sesión persistente real — identidad en keystore independiente de la clave del almacén (migración legado, error claro si es ilegible, restauración por frase como autoridad), «cerrar sesión en este dispositivo» y recarga de alias tras el auto-unlock; siguiente: SSE en la app y bandeja persistente | `327dfd0` |
+| 2026-12-29 | S33 | Fase 4 rodaja 7: pantalla de acceso al abrir (crear cuenta o 24 palabras; entra sola si hay sesión guardada), palabras visibles una vez tras crear, usuario en la esquina superior con desplegable y cierre de sesión que vuelve a la pantalla de acceso; fuera la pestaña de Onboarding; siguiente: SSE en la app y bandeja persistente | — |
