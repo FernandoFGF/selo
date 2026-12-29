@@ -337,6 +337,23 @@ El núcleo criptográfico no se toca durante el spike.
     Siguiente: rate limiting/límites, config TOML + imagen Docker de `selod`,
     logs/métricas y tests de integración ampliados.
 
+- [x] **S24 — Fase 3 (rodaja 6): rate limiting, logs, timeouts y métricas.** (2026-12-29)
+  - [x] Rate limiting por ventanas deslizantes en memoria: IP en registro (10/min),
+    retos (10/min IP, 30/min alias) y mensajes (60/min IP, 120/min clave,
+    10/min IP en contact requests), blobs por clave (120/min); exceso → `429
+    rate_limited` con cabecera `Retry-After` y `details.retry_after`.
+  - [x] Endurecimiento HTTP: límite de cuerpo 1 MiB (existente), `TimeoutLayer` de
+    30 s y `TraceLayer` (tower-http).
+  - [x] Logs estructurados JSON sin contenido/asunto/sender (tracing-subscriber,
+    `SELO_LOG`, evento de aceptación con alias truncado) y `GET /metrics` con
+    contadores agregados (`selo_http_responses_total{code}`, mensajes aceptados/
+    rechazados) — sin etiquetas por alias.
+  - [x] Tests: el 11º reto por minuto devuelve 429 y `/metrics` expone el contador
+    `code="429"`. Puertas en verde (40 tests, deny/audit sobre 329 dependencias).
+  - *Hecho cuando:* abuso básico acotado por IP/clave/alias y operación observable
+    sin filtrar contenido. ✅ Siguiente: config TOML + imagen Docker de `selod`,
+    servicio en el compose y guía de auto-hospedaje (cierre de Fase 3).
+
 > El detalle de fases posteriores está en [`ROADMAP.md`](./ROADMAP.md). Este orden puede
 > cambiar según lo que decidamos al cerrar cada sesión.
 
@@ -381,4 +398,5 @@ El núcleo criptográfico no se toca durante el spike.
 | 2026-12-29 | S20 | Fase 3 rodaja 2: auth RFC 9421 con roles + `POST /v1/messages` (admisión PoW/grants, cuota atómica, idempotencia, clasificación legacy), inbox/events y blobs en memoria; siguiente: persistencia Postgres/S3 (requiere instalar Docker) | `4de8c80` |
 | 2026-12-29 | S21 | Fase 3 rodaja 3: Docker verificado (OrbStack), compose levantado (Postgres + RustFS S3; MinIO retirado upstream en 2026) y persistencia Postgres (sqlx, migraciones, hidratación + write-through); siguiente: blobs a S3, retención/janitor, SSE, DNS `_selo` | `7ac84dc` |
 | 2026-12-29 | S22 | Fase 3 rodaja 4: blobs a S3 (cliente SigV4 propio contra RustFS real) + janitor de retención (entregados/caducados, huérfanos, retos); siguiente: SSE en streaming, DNS `_selo`, `AdmissionProvider` | `9ab8543` |
-| 2026-12-29 | S23 | Fase 3 rodaja 5: trait `AdmissionProvider` (grants/contact_requests), atestación DNS `_selo` con hickory y SSE en streaming (`?stream=1`); siguiente: rate limiting, config/imagen Docker, logs/métricas | — |
+| 2026-12-29 | S23 | Fase 3 rodaja 5: trait `AdmissionProvider` (grants/contact_requests), atestación DNS `_selo` con hickory y SSE en streaming (`?stream=1`); siguiente: rate limiting, config/imagen Docker, logs/métricas | `e89fb4f` |
+| 2026-12-29 | S24 | Fase 3 rodaja 6: rate limiting por IP/clave/alias, timeouts, logs JSON sin contenido y `/metrics` con contadores agregados; siguiente: config TOML + imagen Docker `selod` y guía de auto-hospedaje | — |

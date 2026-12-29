@@ -8,6 +8,14 @@ use selo_relay::{AppState, S3Client, router};
 
 #[tokio::main]
 async fn main() {
+    let filter = std::env::var("SELO_LOG")
+        .ok()
+        .and_then(|v| tracing_subscriber::EnvFilter::try_new(v).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .json()
+        .init();
     let domain = std::env::var("SELO_DOMAIN").unwrap_or_else(|_| "relay.example".to_owned());
     let bind = std::env::var("SELO_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let mut state = match std::env::var("SELO_DATABASE_URL") {
@@ -55,7 +63,10 @@ async fn main() {
         .await
         .expect("bind relay listener");
     eprintln!("selod listening on {bind} for domain {domain}");
-    axum::serve(listener, router(state))
-        .await
-        .expect("relay server error");
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .expect("relay server error");
 }

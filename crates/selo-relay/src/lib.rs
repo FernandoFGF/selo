@@ -20,11 +20,13 @@ pub mod s3;
 
 pub use s3::S3Client;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -79,6 +81,48 @@ struct StoredBlob {
     expires_at: u64,
 }
 
+/// Sliding-window buckets: `(scope, key) -> request timestamps`.
+type RateBuckets = Arc<Mutex<HashMap<(String, String), VecDeque<u64>>>>;
+
+/// Request/message counters exported at `/metrics` (no content, no
+/// per-alias labels — aggregates only, per ARCHITECTURE §6.2 `obs`).
+#[derive(Default)]
+pub struct MetricsState {
+    responses: Mutex<HashMap<u16, u64>>,
+    messages_accepted: AtomicU64,
+    messages_rejected: AtomicU64,
+}
+
+impl MetricsState {
+    fn record_response(&self, status: u16) {
+        let mut responses = self.responses.lock().expect("metrics lock poisoned");
+        *responses.entry(status).or_insert(0) += 1;
+    }
+
+    fn render(&self) -> String {
+        let mut out = String::new();
+        let responses = self.responses.lock().expect("metrics lock poisoned");
+        let mut codes: Vec<u16> = responses.keys().copied().collect();
+        codes.sort_unstable();
+        for code in codes {
+            out.push_str(&format!(
+                "selo_http_responses_total{{code=\"{code}\"}} {}\n",
+                responses[&code]
+            ));
+        }
+        drop(responses);
+        out.push_str(&format!(
+            "selo_messages_accepted_total {}\n",
+            self.messages_accepted.load(Ordering::Relaxed)
+        ));
+        out.push_str(&format!(
+            "selo_messages_rejected_total {}\n",
+            self.messages_rejected.load(Ordering::Relaxed)
+        ));
+        out
+    }
+}
+
 /// Shared relay state.
 #[derive(Clone)]
 pub struct AppState {
@@ -91,6 +135,8 @@ pub struct AppState {
     s3: Option<Arc<S3Client>>,
     ttl_secs: u64,
     test_txt_records: Option<HashMap<String, Vec<String>>>,
+    metrics: Arc<MetricsState>,
+    rate_buckets: RateBuckets,
 }
 
 impl AppState {
@@ -105,6 +151,8 @@ impl AppState {
             s3: None,
             ttl_secs: 30 * 86_400,
             test_txt_records: None,
+            metrics: Arc::new(MetricsState::default()),
+            rate_buckets: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -155,6 +203,8 @@ impl AppState {
             s3: None,
             ttl_secs: 30 * 86_400,
             test_txt_records: None,
+            metrics: Arc::new(MetricsState::default()),
+            rate_buckets: Arc::new(Mutex::new(HashMap::new())),
         };
         state.hydrate().await?;
         Ok(state)
@@ -359,6 +409,78 @@ impl AppState {
         seen.insert(key, expires);
         true
     }
+}
+
+impl AppState {
+    /// Sliding-window rate limiter. Returns `Some(response)` when the
+    /// caller is over `limit` requests in `window` seconds (the current
+    /// request is not counted), `None` when it may proceed (and is counted).
+    pub(crate) fn check_rate(
+        &self,
+        scope: &str,
+        key: &str,
+        limit: usize,
+        window: u64,
+    ) -> Option<Response> {
+        let now = auth::now_unix();
+        let mut buckets = self.rate_buckets.lock().expect("rate limit lock poisoned");
+        let entry = buckets
+            .entry((scope.to_owned(), key.to_owned()))
+            .or_default();
+        while entry.front().is_some_and(|ts| *ts + window <= now) {
+            entry.pop_front();
+        }
+        if entry.len() >= limit {
+            let retry = entry
+                .front()
+                .map(|ts| ts + window - now)
+                .unwrap_or(window)
+                .max(1);
+            return Some(rate_limited_response(retry));
+        }
+        entry.push_back(now);
+        None
+    }
+}
+
+fn rate_limited_response(retry_after: u64) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(axum::http::header::RETRY_AFTER, retry_after.to_string())],
+        Json(json!({
+            "code": "rate_limited",
+            "message": "rate_limited",
+            "details": {"retry_after": retry_after},
+        })),
+    )
+        .into_response()
+}
+
+/// Client IP for rate-limit keys: socket peer if the server provided one,
+/// else the first `X-Forwarded-For` hop (only meaningful behind a trusted
+/// proxy), else a shared `unknown` bucket.
+fn client_ip(headers: &HeaderMap, connect: Option<&SocketAddr>) -> String {
+    if let Some(addr) = connect {
+        return addr.ip().to_string();
+    }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        && let Some(first) = xff.split(',').next()
+        && !first.trim().is_empty()
+    {
+        return first.trim().to_owned();
+    }
+    "unknown".to_owned()
+}
+
+async fn metrics(State(state): State<AppState>) -> Response {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4",
+        )],
+        state.metrics.render(),
+    )
+        .into_response()
 }
 
 /// Runs the embedded migrations against `pool` (idempotent via a
@@ -742,8 +864,10 @@ fn parse_path_alias(id: &str) -> Option<[u8; 16]> {
 
 /// Builds the HTTP router (RFC-0004 subset, Phase 3).
 pub fn router(state: AppState) -> Router {
+    let metrics_capture = state.metrics.clone();
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/metrics", get(metrics))
         .route("/.well-known/selo", get(discovery))
         .route("/v1/aliases", post(register_alias))
         .route(
@@ -762,6 +886,26 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/aliases/{id}/events", get(events))
         .route("/v1/blobs/{blob_id}", post(upload_blob).get(download_blob))
         .layer(DefaultBodyLimit::max(1_048_576))
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(30),
+        ))
+        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(axum::middleware::from_fn_with_state(
+            metrics_capture,
+            |State(metrics): State<Arc<MetricsState>>,
+             request: axum::http::Request<axum::body::Body>,
+             next: axum::middleware::Next| async move {
+                let response = next.run(request).await;
+                metrics.record_response(response.status().as_u16());
+                response
+            },
+        ))
+        // Fallback peer address for tests/oneshot; a real socket peer
+        // (into_make_service_with_connect_info) takes precedence.
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        ))
         .with_state(state)
 }
 
@@ -853,11 +997,20 @@ fn validate_policy_shape(
 
 async fn register_alias(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     method: Method,
     uri: Uri,
     body: Bytes,
 ) -> Response {
+    if let Some(resp) = state.check_rate(
+        "ip-register",
+        &client_ip(&headers, Some(&connect.0)),
+        10,
+        60,
+    ) {
+        return resp;
+    }
     let auth = match auth::verify_request(&state, &headers, method.as_str(), &uri, &body) {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -1141,7 +1294,15 @@ async fn usage(
 // Admission challenges (PoW)
 // ---------------------------------------------------------------------------
 
-async fn create_challenge(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn create_challenge(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(resp) = state.check_rate("ip", &client_ip(&headers, Some(&connect.0)), 10, 60) {
+        return resp;
+    }
     let Some(alias_id) = parse_path_alias(&id) else {
         return error(StatusCode::NOT_FOUND, "alias_not_found");
     };
@@ -1207,6 +1368,7 @@ fn wrapper_field<'a>(
 
 async fn submit_message(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     method: Method,
     uri: Uri,
@@ -1235,6 +1397,11 @@ async fn submit_message(
         return error(StatusCode::BAD_REQUEST, "invalid_object");
     }
 
+    let ip = client_ip(&headers, Some(&connect.0));
+    if let Some(resp) = state.check_rate("ip", &ip, 60, 60) {
+        return resp;
+    }
+
     // Authentication: required for grant deliveries; optional (but
     // verified if present) for PoW contact requests.
     let auth_pub: Option<[u8; 32]> = match header.kind {
@@ -1255,6 +1422,26 @@ async fn submit_message(
             }
         }
     };
+
+    match header.kind {
+        MessageKind::Message => {
+            if let Some(pubkey) = auth_pub
+                && let Some(resp) = state.check_rate("key", &hex(&pubkey), 120, 60)
+            {
+                return resp;
+            }
+        }
+        MessageKind::ContactRequest => {
+            if let Some(resp) = state.check_rate("ip-contact", &ip, 10, 60) {
+                return resp;
+            }
+            if let Some(resp) =
+                state.check_rate("alias-contact", &base32_encode(&header.alias_id), 30, 60)
+            {
+                return resp;
+            }
+        }
+    }
 
     let now = auth::now_unix();
     let envelope_sha = sha256(&envelope_bytes);
@@ -1372,7 +1559,13 @@ async fn submit_message(
         };
         match admission::provider_for(header.kind).decide(stored, &ctx) {
             Ok(outcome) => outcome,
-            Err(resp) => return resp,
+            Err(resp) => {
+                state
+                    .metrics
+                    .messages_rejected
+                    .fetch_add(1, Ordering::Relaxed);
+                return resp;
+            }
         }
     };
     let space = outcome.space;
@@ -1424,6 +1617,12 @@ async fn submit_message(
         }
     }
 
+    state
+        .metrics
+        .messages_accepted
+        .fetch_add(1, Ordering::Relaxed);
+    let alias_text = base32_encode(&header.alias_id);
+    tracing::info!(alias = %&alias_text[..8], space = %space, "message accepted");
     (
         StatusCode::ACCEPTED,
         Json(json!({
@@ -1624,6 +1823,7 @@ async fn events(
 async fn upload_blob(
     State(state): State<AppState>,
     Path(blob_id_text): Path<String>,
+    _connect: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     method: Method,
     uri: Uri,
@@ -1636,6 +1836,9 @@ async fn upload_blob(
         Ok(a) => a,
         Err(resp) => return resp,
     };
+    if let Some(resp) = state.check_rate("key-blob", &hex(&auth.pubkey), 120, 60) {
+        return resp;
+    }
     let mut blobs = state.blobs.write().await;
     if let Some(existing) = blobs.get(&blob_id) {
         let existing_bytes = if let Some(s3) = &state.s3 {

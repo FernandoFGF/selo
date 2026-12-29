@@ -129,8 +129,10 @@ cuotas, revocaciones y solicitudes de contacto. **Sin pagos.**
 - [x] Blobs: `POST/GET /v1/blobs` (autorización ✅ S20; almacenamiento S3 RustFS y TTL
       de huérfanos ✅ S22; cuotas por alias, en la rodaja de límites).
 - [x] Retención y borrado (entrega confirmada o TTL); `janitor` (S22, bucle de 60 s en `selod`).
-- [ ] Rate limiting por IP/clave/alias, límites de cuerpo, timeouts, protección DoS básica.
-- [ ] Logs estructurados sin contenido ni asunto; `/healthz` (✅ S19); métricas Prometheus.
+- [x] Rate limiting por IP/clave/alias, límites de cuerpo, timeouts, protección DoS básica
+      (S24: ventanas deslizantes en memoria, cuerpo 1 MiB, timeout HTTP 30 s).
+- [x] Logs estructurados sin contenido ni asunto; `/healthz`; métricas (S24: tracing JSON
+      y `/metrics` con contadores agregados en formato Prometheus).
 - [ ] Configuración TOML + entorno; imagen Docker; `docker compose` de demo.
 - [ ] Tests de integración con Postgres real: flujo feliz, permiso caducado/revocado, cuota
       agotada, categoría incorrecta, replay, PoW inválido/caducado, cuerpo enorme, firma

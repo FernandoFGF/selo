@@ -1161,3 +1161,60 @@ async fn events_sse_streams_existing_message() {
     );
     assert!(received.contains("\"seq\":1"), "stream was: {received}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limit_on_challenges_and_metrics_endpoint() {
+    let (alias_id, derived, key) = fixture();
+    let app = router(AppState::new("relay.example"));
+    let alias_text = selo_core::base32::encode_alias_id(&alias_id);
+
+    let policy = signed_policy_admission(
+        alias_id,
+        &derived,
+        &key,
+        1,
+        selo_core::Admission::ContactRequests { pow_difficulty: 8 },
+    );
+    let (status, _) = request_signed(
+        app.clone(),
+        "POST",
+        "/v1/aliases",
+        policy.to_bytes().unwrap(),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // 10 challenges per minute per IP are allowed, the 11th is limited.
+    for i in 0..10 {
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            &format!("/v1/aliases/{alias_text}/admission/challenge"),
+            vec![],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "challenge {i}");
+    }
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &format!("/v1/aliases/{alias_text}/admission/challenge"),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(String::from_utf8_lossy(&body).contains("rate_limited"));
+
+    let (status, body) = request(app.clone(), "GET", "/metrics", vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("selo_http_responses_total{code=\"429\"} 1"),
+        "metrics: {text}"
+    );
+    assert!(
+        text.contains("selo_messages_accepted_total 0"),
+        "metrics: {text}"
+    );
+}
