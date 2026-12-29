@@ -113,6 +113,9 @@ function App() {
       .then(async (s) => {
         setRealAliases(s.aliases);
         setRealGrants(s.grants);
+        if (s.aliases.length > 0) {
+          setRelayAliasId((prev) => prev || s.aliases[0].alias_id);
+        }
         // After an app restart the backend session is empty even though an
         // identity exists in the OS keystore: try to unlock it directly.
         try {
@@ -574,6 +577,7 @@ function App() {
             <h2>Aliases</h2>
             <div className="card">
               <h3>Your aliases (real, this session)</h3>
+              {backendError && <p className="notice">{backendError}</p>}
               {identityInfo ? (
                 <div className="form inline">
                   <input
